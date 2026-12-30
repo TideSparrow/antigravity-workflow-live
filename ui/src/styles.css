@@ -1529,44 +1529,80 @@ html, body {
 /* Skills Flow Toolbar & Picker Popover */
 .skill-bar {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   gap: 8px;
-  padding: 8px 14px;
-  background: var(--bg-surface);
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--accent-info-bg) 35%, var(--bg-surface));
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
   position: relative;
   z-index: 18;
 }
 
+.skill-bar-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .skill-picker-btn {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  max-width: 64%;
-  padding: 5px 11px;
-  border-radius: 9px;
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
+  gap: 8px;
+  flex: 1;
+  max-width: 72%;
+  padding: 7px 12px;
+  border-radius: 10px;
+  border: 1.5px solid rgba(99, 102, 241, 0.45);
+  background: var(--bg-surface);
   color: var(--text-primary);
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 650;
   cursor: pointer;
   min-width: 0;
-  transition: border-color 0.14s ease, background 0.14s ease;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.1);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background 0.14s ease;
 }
 
 .skill-picker-btn:hover,
 .skill-picker-btn.open {
-  border-color: #6366f1;
-  background: var(--bg-muted);
+  border-color: #4f46e5;
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.18);
+}
+
+.skill-picker-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.12);
+  color: #4f46e5;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .skill-picker-badge {
+  color: #c7d2fe;
+  background: rgba(99, 102, 241, 0.25);
 }
 
 .skill-picker-name {
+  flex: 1;
+  text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.skill-desc-line {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .skill-bar-actions {
@@ -1579,9 +1615,9 @@ html, body {
 .skill-popover {
   position: absolute;
   left: 14px;
-  top: 44px;
-  width: min(380px, calc(100% - 28px));
-  max-height: min(460px, calc(100vh - 120px));
+  top: 52px;
+  width: min(390px, calc(100% - 28px));
+  max-height: min(460px, calc(100vh - 130px));
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 14px;

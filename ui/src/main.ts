@@ -1198,25 +1198,34 @@ function render() {
           isSkillMode
             ? `
             <div class="skill-bar">
-              <button class="skill-picker-btn ${skillPickerOpen ? 'open' : ''}" id="btn-skill-picker" title="点击切换已安装的 Skill">
-                <span>🧩</span>
-                <span class="skill-picker-name">${escapeHtml(
-                  parsedSkillFlow?.skillName || `选择 Skill (${installedSkills.length})`
-                )}</span>
-                ${chevronSvg}
-              </button>
-              <div class="skill-bar-actions">
-                ${
-                  parsedSkillFlow
-                    ? `<button class="btn" id="btn-skill-open-file" title="在侧边栏打开 SKILL.md">📄 源码</button>`
-                    : ''
-                }
-                ${
-                  parsedSkillFlow && canSendMessage
-                    ? `<button class="btn primary" id="btn-skill-run-now" title="让 Agent 按这个 Skill 开始执行">▶ 执行</button>`
-                    : ''
-                }
+              <div class="skill-bar-row">
+                <button class="skill-picker-btn ${skillPickerOpen ? 'open' : ''}" id="btn-skill-picker" title="点击搜索并切换已安装的 Skill">
+                  <span class="sem-icon sm sem-violet" style="width:22px;height:22px;border-radius:6px;font-size:12px;">🧩</span>
+                  <span class="skill-picker-name">${escapeHtml(
+                    parsedSkillFlow?.skillName || '选择 Skill'
+                  )}</span>
+                  <span class="skill-picker-badge">切换 (${installedSkills.length}) ▾</span>
+                </button>
+                <div class="skill-bar-actions">
+                  ${
+                    parsedSkillFlow
+                      ? `<button class="btn" id="btn-skill-open-file" title="在侧边栏打开 SKILL.md">📄 源码</button>`
+                      : ''
+                  }
+                  ${
+                    parsedSkillFlow && canSendMessage
+                      ? `<button class="btn primary" id="btn-skill-run-now" title="让 Agent 按这个 Skill 开始执行">▶ 执行</button>`
+                      : ''
+                  }
+                </div>
               </div>
+              ${
+                parsedSkillFlow?.description
+                  ? `<div class="skill-desc-line" title="${escapeHtml(parsedSkillFlow.description)}">${escapeHtml(
+                      parsedSkillFlow.description
+                    )}</div>`
+                  : ''
+              }
               ${skillPickerOpen ? renderSkillPopover() : ''}
             </div>`
             : ''
@@ -1771,6 +1780,10 @@ function applySnapshot(data: any, bindFromTool = false) {
   }
   if (!userPickedView) {
     viewMode = window.innerWidth < 390 ? 'mini' : 'graph';
+  }
+  // Never re-render (which resets scroll positions) while browsing Skills or an open popover!
+  if (!bindFromTool && (viewMode === 'skills' || skillPickerOpen || historyOpen || moreMenuOpen)) {
+    return;
   }
   render();
 }
