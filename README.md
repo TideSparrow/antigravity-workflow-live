@@ -23,9 +23,9 @@ English · [中文](README_ZH.md)
 
 ## Video Overview
 
-[![Watch Antigravity Workflow Live Promo Video](assets/showcase/overview.jpg)](https://tidesparrow.github.io/antigravity-workflow-live/)
+https://github.com/user-attachments/assets/611a69ff-d04a-4122-86b8-0dcde0ba0845
 
-[Watch Promo Video](https://tidesparrow.github.io/antigravity-workflow-live/) · [Open MP4 Directly](https://tidesparrow.github.io/antigravity-workflow-live/media/antigravity-workflow-live-promo.mp4)
+[Open MP4 Directly](https://tidesparrow.github.io/antigravity-workflow-live/media/antigravity-workflow-live-promo.mp4) · [Watch Standalone Page](https://tidesparrow.github.io/antigravity-workflow-live/)
 
 > 26s · 1080p 60fps with English voiceover & sound design, built with [OpenFilm](https://github.com/openfilm) (editable source in [`promo/`](promo/film.html)).
 
