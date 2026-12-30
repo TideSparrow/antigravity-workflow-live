@@ -1,0 +1,202 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="shared.css">
+<style>
+  .branch-win {
+    position: absolute;
+    left: 180px;
+    top: 195px;
+    width: 1560px;
+    height: 820px;
+  }
+  .child-card {
+    position: absolute;
+    width: 440px;
+    height: 66px;
+    border-radius: 14px;
+    background: #ffffff;
+    border: 1.6px solid #e2e8f0;
+    padding: 0 18px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
+  }
+  .child-card.hl {
+    border-color: #6366f1;
+    box-shadow: 0 0 0 4px rgba(99, 102, 241, 0.16), 0 12px 28px rgba(79, 70, 229, 0.16);
+  }
+  .verb {
+    padding: 4px 10px;
+    border-radius: 7px;
+    font-size: 14px;
+    font-weight: 700;
+    flex-shrink: 0;
+  }
+  .verb.read { background: rgba(59, 130, 246, 0.13); color: #2563eb; }
+  .verb.edit { background: rgba(16, 185, 129, 0.13); color: #059669; }
+  .verb.cmd { background: rgba(245, 158, 11, 0.15); color: #d97706; }
+  .child-name {
+    flex: 1;
+    font-size: 17px;
+    font-weight: 600;
+    color: #0f172a;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .child-dur {
+    font-size: 15px;
+    color: #64748b;
+    font-variant-numeric: tabular-nums;
+  }
+  .open-toast {
+    position: absolute;
+    right: 48px;
+    bottom: 42px;
+    padding: 12px 20px;
+    border-radius: 12px;
+    background: #0f172a;
+    color: #ffffff;
+    font-size: 16px;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.25);
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="headline">Every edit. <span class="accent">Every command.</span></div>
+
+  <div class="app-window branch-win">
+    <div class="app-header">
+      <div class="app-header-row">
+        <div style="display:flex;align-items:center;gap:14px;">
+          <div class="title-pill"><span>Build &amp; Ship Feature</span></div>
+          <div class="status-pill done">✓ Completed</div>
+        </div>
+        <div class="seg"><span class="active">Graph</span><span>Compact</span><span>Logs 18</span></div>
+      </div>
+    </div>
+
+    <div class="app-body">
+      <svg width="1560" height="720" style="position:absolute;inset:0;">
+        <!-- Main vertical spine stays rock-solid -->
+        <path d="M 410 140 L 410 280" stroke="#64748b" stroke-width="2.6" />
+        <path d="M 410 392 L 410 532" stroke="#64748b" stroke-width="2.6" />
+
+        <!-- Right-side child extension curves -->
+        <path id="ce0" d="M 580 336 C 690 336, 690 198, 820 198" fill="none" stroke="#6366f1" stroke-opacity="0.7" stroke-width="2.4" stroke-linecap="round" />
+        <path id="ce1" d="M 580 336 C 690 336, 690 290, 820 290" fill="none" stroke="#4f46e5" stroke-opacity="0.88" stroke-width="2.8" stroke-linecap="round" />
+        <path id="ce2" d="M 580 336 C 690 336, 690 382, 820 382" fill="none" stroke="#6366f1" stroke-opacity="0.7" stroke-width="2.4" stroke-linecap="round" />
+        <path id="ce3" d="M 580 336 C 690 336, 690 474, 820 474" fill="none" stroke="#6366f1" stroke-opacity="0.7" stroke-width="2.4" stroke-linecap="round" />
+        <circle cx="580" cy="336" r="6" fill="#ffffff" stroke="#4f46e5" stroke-width="2.5" />
+      </svg>
+
+      <!-- Main spine nodes (never shift position when expanding!) -->
+      <div class="wf-node" style="left:240px;top:28px;opacity:0.65;">
+        <div class="wf-node-head">
+          <div class="sem-icon sem-blue"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></div>
+          <div class="wf-node-title">Inspect codebase</div>
+          <div class="wf-meta done"><span class="check-dot">✓</span>1.2s</div>
+        </div>
+        <div class="wf-sub-row"><div class="wf-sub">Located plugin server &amp; UI</div><div class="wf-chip">6 items ▸</div></div>
+      </div>
+
+      <div class="wf-node running" id="focus-node" style="left:240px;top:280px;">
+        <div class="wf-node-head">
+          <div class="sem-icon sem-emerald"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div>
+          <div class="wf-node-title">Build UI bundle</div>
+          <div class="wf-meta done"><span class="check-dot">✓</span>2.4s</div>
+        </div>
+        <div class="wf-sub-row"><div class="wf-sub">dist/app.html · 366.5 KB</div><div class="wf-chip active" id="chip">4 items ▾</div></div>
+      </div>
+
+      <div class="wf-node" style="left:240px;top:532px;opacity:0.65;">
+        <div class="wf-node-head">
+          <div class="sem-icon sem-amber"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></svg></div>
+          <div class="wf-node-title">Verify &amp; deliver</div>
+          <div class="wf-meta done"><span class="check-dot">✓</span>1.6s</div>
+        </div>
+        <div class="wf-sub-row"><div class="wf-sub">All checks passed</div><div class="wf-chip">2 items ▸</div></div>
+      </div>
+
+      <!-- Right-side child cards -->
+      <div class="child-card" id="cc0" style="left:820px;top:165px;">
+        <span class="verb read">Read</span>
+        <span class="child-name">ui/src/main.ts</span>
+        <span class="child-dur">84ms</span>
+        <span class="check-dot">✓</span>
+      </div>
+      <div class="child-card" id="cc1" style="left:820px;top:257px;">
+        <span class="verb edit">Edit</span>
+        <span class="child-name">ui/src/styles.css</span>
+        <span class="child-dur">92ms</span>
+        <span class="check-dot">✓</span>
+      </div>
+      <div class="child-card" id="cc2" style="left:820px;top:349px;">
+        <span class="verb cmd">Run</span>
+        <span class="child-name">npm run build:ui</span>
+        <span class="child-dur">410ms</span>
+        <span class="check-dot">✓</span>
+      </div>
+      <div class="child-card" id="cc3" style="left:820px;top:441px;">
+        <span class="verb edit">Write</span>
+        <span class="child-name">ui/dist/app.html</span>
+        <span class="child-dur">65ms</span>
+        <span class="check-dot">✓</span>
+      </div>
+
+      <div class="open-toast" id="toast" style="opacity:0;">
+        <span style="color:#60a5fa;">↗</span>
+        <span>Click any file action to jump straight to source in Antigravity</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const prog = (t, a, b) => clamp((t - a) / (b - a), 0, 1);
+const easeOut = x => 1 - Math.pow(1 - x, 3);
+
+const edges = [0, 1, 2, 3].map(i => {
+  const el = document.getElementById(`ce${i}`);
+  const len = el.getTotalLength();
+  el.style.strokeDasharray = `${len}`;
+  return { el, len };
+});
+
+window.film = {
+  duration: 5.2,
+  frame(t) {
+    // Expand branches sequentially from 0.45s to 2.2s while main node stays 100% still
+    for (let i = 0; i < 4; i++) {
+      const start = 0.4 + i * 0.22;
+      const pe = easeOut(prog(t, start, start + 0.45));
+      edges[i].el.style.strokeDashoffset = `${(1 - pe) * edges[i].len}`;
+
+      const pc = easeOut(prog(t, start + 0.16, start + 0.58));
+      const card = document.getElementById(`cc${i}`);
+      card.style.opacity = String(pc);
+      card.style.transform = `translateX(${(-32 * (1 - pc)).toFixed(1)}px) scale(${(0.95 + 0.05 * pc).toFixed(4)})`;
+    }
+
+    // Highlight second file card at 2.6s and show jump-to-source toast
+    const cc1 = document.getElementById('cc1');
+    cc1.className = `child-card ${t >= 2.6 ? 'hl' : ''}`;
+    const pt = easeOut(prog(t, 2.75, 3.25));
+    const toast = document.getElementById('toast');
+    toast.style.opacity = String(pt);
+    toast.style.transform = `translateY(${(16 * (1 - pt)).toFixed(1)}px)`;
+  }
+};
+</script>
+</body>
+</html>

@@ -17,7 +17,17 @@ English · [中文](README_ZH.md)
 [![GitHub stars](https://img.shields.io/github/stars/TideSparrow/antigravity-workflow-live?style=flat)](https://github.com/TideSparrow/antigravity-workflow-live/stargazers)
 [![GitHub issues](https://img.shields.io/github/issues/TideSparrow/antigravity-workflow-live)](https://github.com/TideSparrow/antigravity-workflow-live/issues)
 
-[Screenshots](#screenshots) · [Key Features](#key-features) · [How It Works](#how-it-works) · [Quick Install](#quick-install) · [Development](#development) · [Privacy & Safety](#privacy--safety)
+[Video Overview](#video-overview) · [Screenshots](#screenshots) · [Key Features](#key-features) · [How It Works](#how-it-works) · [Quick Install](#quick-install) · [Development](#development) · [Privacy & Safety](#privacy--safety)
+
+---
+
+## Video Overview
+
+[![Watch Antigravity Workflow Live Promo Video](assets/showcase/overview.jpg)](https://tidesparrow.github.io/antigravity-workflow-live/)
+
+[Watch Promo Video](https://tidesparrow.github.io/antigravity-workflow-live/) · [Open MP4 Directly](https://tidesparrow.github.io/antigravity-workflow-live/media/antigravity-workflow-live-promo.mp4)
+
+> 26s · 1080p 60fps with English voiceover & sound design, built with [OpenFilm](https://github.com/openfilm) (editable source in [`promo/`](promo/film.html)).
 
 ---
 

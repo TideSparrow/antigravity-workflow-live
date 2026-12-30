@@ -1,0 +1,95 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="shared.css">
+<style>
+  .outro-wrap {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+  }
+  .logo-box {
+    width: 144px;
+    height: 144px;
+    filter: drop-shadow(0 20px 40px rgba(79, 70, 229, 0.28));
+  }
+  .brand-title {
+    font-size: 72px;
+    font-weight: 700;
+    letter-spacing: -0.03em;
+    color: #0f172a;
+  }
+  .brand-sub {
+    font-size: 28px;
+    font-weight: 500;
+    color: #475569;
+  }
+  .pill-row {
+    display: flex;
+    gap: 14px;
+    margin-top: 6px;
+  }
+  .pill {
+    padding: 10px 20px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1.5px solid #e2e8f0;
+    font-size: 18px;
+    font-weight: 600;
+    color: #334155;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
+  }
+  .repo-url {
+    margin-top: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 22px;
+    font-weight: 600;
+    color: #4f46e5;
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="outro-wrap">
+    <img src="assets/logo.svg" class="logo-box" id="logo" alt="Workflow Live" />
+    <div class="brand-title" id="title">Antigravity Workflow Live</div>
+    <div class="brand-sub" id="sub">Watch every agent step light up in real time.</div>
+    <div class="pill-row" id="pills">
+      <div class="pill">Local-First</div>
+      <div class="pill">MIT Open Source</div>
+      <div class="pill">Native MCP App</div>
+    </div>
+    <div class="repo-url" id="url">github.com/TideSparrow/antigravity-workflow-live</div>
+  </div>
+</div>
+
+<script type="module">
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const prog = (t, a, b) => clamp((t - a) / (b - a), 0, 1);
+const easeOut = x => 1 - Math.pow(1 - x, 3);
+
+window.film = {
+  duration: 4.0,
+  frame(t) {
+    // Settle cleanly by 1.6s, leaving 2.4s crisp stationary signature ending
+    const anim = (id, a, b, dy = 24) => {
+      const p = easeOut(prog(t, a, b));
+      const el = document.getElementById(id);
+      el.style.opacity = String(p);
+      el.style.transform = `translateY(${(dy * (1 - p)).toFixed(1)}px) scale(${(0.96 + 0.04 * p).toFixed(4)})`;
+    };
+    anim('logo', 0.0, 0.55, 28);
+    anim('title', 0.25, 0.8, 22);
+    anim('sub', 0.48, 1.0, 18);
+    anim('pills', 0.72, 1.25, 16);
+    anim('url', 0.95, 1.45, 14);
+  }
+};
+</script>
+</body>
+</html>

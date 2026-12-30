@@ -17,7 +17,17 @@
 [![GitHub stars](https://img.shields.io/github/stars/TideSparrow/antigravity-workflow-live?style=flat)](https://github.com/TideSparrow/antigravity-workflow-live/stargazers)
 [![GitHub issues](https://img.shields.io/github/issues/TideSparrow/antigravity-workflow-live)](https://github.com/TideSparrow/antigravity-workflow-live/issues)
 
-[界面预览](#界面预览) · [核心功能](#核心功能) · [工作原理](#工作原理) · [一键安装](#一键安装) · [本地开发](#本地开发) · [隐私与安全](#隐私与安全)
+[视频简介](#视频简介) · [界面预览](#界面预览) · [核心功能](#核心功能) · [工作原理](#工作原理) · [一键安装](#一键安装) · [本地开发](#本地开发) · [隐私与安全](#隐私与安全)
+
+---
+
+## 视频简介
+
+[![观看 Antigravity Workflow Live 宣传片](assets/showcase/overview.jpg)](https://tidesparrow.github.io/antigravity-workflow-live/)
+
+[在线播放宣传片](https://tidesparrow.github.io/antigravity-workflow-live/) · [直接打开 MP4](https://tidesparrow.github.io/antigravity-workflow-live/media/antigravity-workflow-live-promo.mp4)
+
+> 26 秒 · 1080p 60fps 英文配音宣传片，基于 OpenFilm 制作（可二次编辑源码见 [`promo/`](promo/film.html)）。
 
 ---
 

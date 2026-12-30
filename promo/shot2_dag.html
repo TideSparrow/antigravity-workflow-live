@@ -1,0 +1,189 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="shared.css">
+<style>
+  .dag-win {
+    position: absolute;
+    left: 220px;
+    top: 195px;
+    width: 1480px;
+    height: 820px;
+  }
+  .sub-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 15px;
+    color: #64748b;
+    font-variant-numeric: tabular-nums;
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="headline">Real-time DAG. <span class="accent">Parallel clarity.</span></div>
+
+  <div class="app-window dag-win">
+    <div class="app-header">
+      <div class="app-header-row">
+        <div style="display:flex;align-items:center;gap:14px;">
+          <div class="title-pill">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            <span>Build &amp; Ship Feature</span>
+          </div>
+          <div class="status-pill running" id="top-status">Running</div>
+        </div>
+        <div class="seg"><span class="active">Graph</span><span>Compact</span><span>Logs 18</span></div>
+      </div>
+      <div class="progress-track"><div class="progress-fill" id="pfill" style="width:25%"></div></div>
+      <div class="sub-meta">
+        <span id="pstats">1/4 steps · 25% · 00:08</span>
+        <span>Auto-synced via Hooks &amp; MCP</span>
+      </div>
+    </div>
+
+    <div class="app-body">
+      <svg width="1480" height="660" style="position:absolute;inset:0;">
+        <path id="e1" d="M 740 150 C 740 206, 510 206, 510 262" fill="none" stroke="#64748b" stroke-width="2.6" />
+        <path id="e2" d="M 740 150 C 740 206, 970 206, 970 262" fill="none" stroke="#4f46e5" stroke-width="3" stroke-dasharray="9 7" />
+        <path id="e3" d="M 510 374 C 510 430, 740 430, 740 486" fill="none" stroke="#94a3b8" stroke-width="2.6" />
+        <path id="e4" d="M 970 374 C 970 430, 740 430, 740 486" fill="none" stroke="#94a3b8" stroke-width="2.6" />
+      </svg>
+
+      <div class="wf-node" id="n1" style="left:570px;top:38px;">
+        <div class="wf-node-head">
+          <div class="sem-icon sem-blue"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></div>
+          <div class="wf-node-title">Inspect codebase</div>
+          <div class="wf-meta done"><span class="check-dot">✓</span>1.2s</div>
+        </div>
+        <div class="wf-sub-row"><div class="wf-sub">Located plugin server &amp; UI</div><div class="wf-chip">6 items ▸</div></div>
+      </div>
+
+      <div class="wf-node" id="n2" style="left:340px;top:262px;">
+        <div class="wf-node-head">
+          <div class="sem-icon sem-emerald"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div>
+          <div class="wf-node-title">Build UI bundle</div>
+          <div class="wf-meta" id="n2-meta">1.4s</div>
+        </div>
+        <div class="wf-sub-row"><div class="wf-sub" id="n2-sub">Bundling single-file app.html...</div><div class="wf-chip">4 items ▸</div></div>
+      </div>
+
+      <div class="wf-node" id="n3" style="left:800px;top:262px;">
+        <div class="wf-node-head">
+          <div class="sem-icon sem-violet"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg></div>
+          <div class="wf-node-title">Sync session state</div>
+          <div class="wf-meta" id="n3-meta">2.1s</div>
+        </div>
+        <div class="wf-sub-row"><div class="wf-sub" id="n3-sub">Syncing 50 conversation titles...</div><div class="wf-chip">3 items ▸</div></div>
+      </div>
+
+      <div class="wf-node" id="n4" style="left:570px;top:486px;">
+        <div class="wf-node-head">
+          <div class="sem-icon sem-amber"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></svg></div>
+          <div class="wf-node-title">Verify &amp; deliver</div>
+          <div class="wf-meta" id="n4-meta">Pending</div>
+        </div>
+        <div class="wf-sub-row"><div class="wf-sub" id="n4-sub">Waiting for parallel tasks</div><div class="wf-chip">2 items ▸</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const prog = (t, a, b) => clamp((t - a) / (b - a), 0, 1);
+const easeOut = x => 1 - Math.pow(1 - x, 3);
+
+window.film = {
+  duration: 5.5,
+  frame(t) {
+    // Timeline:
+    // 0.0 - 1.5s: n2 & n3 both running
+    // 1.5s: n2 completes (50%)
+    // 2.7s: n3 completes (75%), n4 starts running
+    // 4.3s: n4 completes (100%, all green!)
+    const n2Done = t >= 1.5;
+    const n3Done = t >= 2.7;
+    const n4Running = t >= 2.7 && t < 4.3;
+    const n4Done = t >= 4.3;
+
+    const n2 = document.getElementById('n2');
+    const n3 = document.getElementById('n3');
+    const n4 = document.getElementById('n4');
+
+    n2.className = `wf-node ${n2Done ? '' : 'running'}`;
+    document.getElementById('n2-meta').className = `wf-meta ${n2Done ? 'done' : 'running'}`;
+    document.getElementById('n2-meta').innerHTML = n2Done ? '<span class="check-dot">✓</span>2.4s' : `${(0.9 + t).toFixed(1)}s`;
+    document.getElementById('n2-sub').textContent = n2Done ? 'dist/app.html built (366.5 KB)' : 'Bundling single-file app.html...';
+
+    n3.className = `wf-node ${n3Done ? '' : 'running'}`;
+    document.getElementById('n3-meta').className = `wf-meta ${n3Done ? 'done' : 'running'}`;
+    document.getElementById('n3-meta').innerHTML = n3Done ? '<span class="check-dot">✓</span>3.6s' : `${(0.9 + t).toFixed(1)}s`;
+    document.getElementById('n3-sub').textContent = n3Done ? '50 conversation titles synced' : 'Syncing conversation titles...';
+
+    n4.className = `wf-node ${n4Running ? 'running' : ''}`;
+    n4.style.opacity = n4Running || n4Done ? '1' : '0.82';
+    document.getElementById('n4-meta').className = `wf-meta ${n4Done ? 'done' : n4Running ? 'running' : 'pending'}`;
+    document.getElementById('n4-meta').innerHTML = n4Done
+      ? '<span class="check-dot">✓</span>1.6s'
+      : n4Running
+      ? `${(t - 2.7).toFixed(1)}s`
+      : 'Pending';
+    document.getElementById('n4-sub').textContent = n4Done
+      ? 'All checks passed — ready to ship'
+      : n4Running
+      ? 'Running end-to-end verification...'
+      : 'Waiting for parallel tasks';
+
+    // Edges
+    const setEdge = (id, state) => {
+      const el = document.getElementById(id);
+      if (state === 'active') {
+        el.setAttribute('stroke', '#4f46e5');
+        el.setAttribute('stroke-width', '3');
+        el.setAttribute('stroke-dasharray', '9 7');
+        el.setAttribute('stroke-dashoffset', String(-t * 52));
+      } else if (state === 'done') {
+        el.setAttribute('stroke', '#64748b');
+        el.setAttribute('stroke-width', '2.6');
+        el.removeAttribute('stroke-dasharray');
+      } else {
+        el.setAttribute('stroke', '#94a3b8');
+        el.setAttribute('stroke-width', '2.4');
+        el.removeAttribute('stroke-dasharray');
+      }
+    };
+    setEdge('e1', n2Done ? 'done' : 'active');
+    setEdge('e2', n3Done ? 'done' : 'active');
+    setEdge('e3', n4Done ? 'done' : n4Running ? 'active' : 'pending');
+    setEdge('e4', n4Done ? 'done' : n4Running ? 'active' : 'pending');
+
+    // Progress bar & header
+    let pct = 25;
+    let doneSteps = 1;
+    if (n4Done) {
+      pct = 100;
+      doneSteps = 4;
+    } else if (n3Done) {
+      pct = 75 + easeOut(prog(t, 2.7, 4.3)) * 22;
+      doneSteps = 3;
+    } else if (n2Done) {
+      pct = 50 + easeOut(prog(t, 1.5, 2.7)) * 22;
+      doneSteps = 2;
+    } else {
+      pct = 25 + easeOut(prog(t, 0, 1.5)) * 22;
+    }
+    const pfill = document.getElementById('pfill');
+    pfill.style.width = `${pct.toFixed(1)}%`;
+    pfill.className = `progress-fill ${n4Done ? 'done' : ''}`;
+
+    const topSt = document.getElementById('top-status');
+    topSt.className = `status-pill ${n4Done ? 'done' : 'running'}`;
+    topSt.textContent = n4Done ? '✓ Completed' : '● Running';
+    document.getElementById('pstats').textContent = `${doneSteps}/4 steps · ${Math.round(pct)}% · ${(3.8 + t).toFixed(1)}s`;
+  }
+};
+</script>
+</body>
+</html>

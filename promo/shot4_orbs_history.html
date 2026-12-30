@@ -1,0 +1,219 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<link rel="stylesheet" href="shared.css">
+<style>
+  .orb-win {
+    position: absolute;
+    left: 200px;
+    top: 195px;
+    width: 1520px;
+    height: 820px;
+  }
+  .bubble-dock {
+    position: absolute;
+    right: 28px;
+    top: 150px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 10px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.9);
+    border: 1.5px solid #e2e8f0;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
+  }
+  .s-bubble {
+    position: relative;
+    width: 50px;
+    height: 50px;
+    border-radius: 50%;
+    color: #fff;
+    font-size: 16px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid rgba(255, 255, 255, 0.6);
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
+  }
+  .s-bubble.sel {
+    box-shadow: 0 0 0 4px #4f46e5, 0 8px 20px rgba(79, 70, 229, 0.35);
+    transform: scale(1.08);
+  }
+  .b-tip {
+    position: absolute;
+    right: 66px;
+    top: 50%;
+    transform: translateY(-50%);
+    padding: 10px 16px;
+    border-radius: 12px;
+    background: #ffffff;
+    border: 1.5px solid #e2e8f0;
+    box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+    white-space: nowrap;
+  }
+  .history-pop {
+    position: absolute;
+    left: 28px;
+    top: 18px;
+    width: 440px;
+    border-radius: 18px;
+    background: #ffffff;
+    border: 1.5px solid #e2e8f0;
+    box-shadow: 0 20px 48px rgba(15, 23, 42, 0.16);
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .h-search {
+    padding: 10px 14px;
+    border-radius: 10px;
+    background: #f8fafc;
+    border: 1.5px solid #e2e8f0;
+    color: #94a3b8;
+    font-size: 16px;
+  }
+  .h-group {
+    font-size: 13px;
+    font-weight: 700;
+    color: #94a3b8;
+    padding: 4px 6px 0;
+  }
+  .h-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 11px;
+  }
+  .h-row.active {
+    background: rgba(59, 130, 246, 0.1);
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="headline">Switch live sessions. <span class="accent">Replay history.</span></div>
+
+  <div class="app-window orb-win">
+    <div class="app-header">
+      <div class="app-header-row">
+        <div style="display:flex;align-items:center;gap:14px;">
+          <div class="title-pill" id="win-title"><span>Shadowing English · Audio Controls</span></div>
+          <div class="status-pill running">● Running</div>
+        </div>
+        <div class="seg"><span class="active">Graph</span><span>Compact</span><span>Logs 14</span></div>
+      </div>
+      <div class="progress-track"><div class="progress-fill" style="width:66%"></div></div>
+    </div>
+
+    <div class="app-body">
+      <svg width="1520" height="680" style="position:absolute;inset:0;">
+        <path d="M 760 162 L 760 274" stroke="#64748b" stroke-width="2.6" />
+        <path id="ae" d="M 760 386 L 760 498" stroke="#4f46e5" stroke-width="3" stroke-dasharray="9 7" />
+      </svg>
+
+      <div class="wf-node" style="left:590px;top:50px;">
+        <div class="wf-node-head">
+          <div class="sem-icon sem-blue"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></div>
+          <div class="wf-node-title">Inspect dialogue UI</div>
+          <div class="wf-meta done"><span class="check-dot">✓</span>1.8s</div>
+        </div>
+        <div class="wf-sub-row"><div class="wf-sub">Found LessonCardView</div><div class="wf-chip">5 items ▸</div></div>
+      </div>
+
+      <div class="wf-node running" style="left:590px;top:274px;">
+        <div class="wf-node-head">
+          <div class="sem-icon sem-emerald"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></div>
+          <div class="wf-node-title">Add speed controls</div>
+          <div class="wf-meta running" id="tm">12.4s</div>
+        </div>
+        <div class="wf-sub-row"><div class="wf-sub">Edit: lesson_card.dart</div><div class="wf-chip active">3 items ▸</div></div>
+      </div>
+
+      <div class="wf-node" style="left:590px;top:498px;opacity:0.82;">
+        <div class="wf-node-head">
+          <div class="sem-icon sem-amber"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/></svg></div>
+          <div class="wf-node-title">Run flutter analyze</div>
+          <div class="wf-meta pending">Pending</div>
+        </div>
+        <div class="wf-sub-row"><div class="wf-sub">Verify zero warnings</div></div>
+      </div>
+
+      <!-- 4-Edge Magnetic Colorful Session Bubble Dock -->
+      <div class="bubble-dock" id="dock">
+        <div style="color:#94a3b8;font-size:14px;font-weight:700;">⋮⋮</div>
+        <div class="s-bubble sem-blue" id="b0">AW</div>
+        <div class="s-bubble sem-emerald sel" id="b1">
+          SE
+          <div class="b-tip" id="btip">
+            <div style="font-size:16px;font-weight:700;color:#0f172a;">Shadowing English</div>
+            <div style="font-size:13px;color:#2563eb;margin-top:2px;">Running · Add speed controls</div>
+          </div>
+        </div>
+        <div class="s-bubble sem-violet">DK</div>
+        <div class="s-bubble sem-amber">EM</div>
+      </div>
+
+      <!-- Searchable History Popover -->
+      <div class="history-pop" id="hpop" style="opacity:0;">
+        <div class="h-search">🔍 Search workflow history...</div>
+        <div class="h-group">RUNNING</div>
+        <div class="h-row active">
+          <span style="width:12px;height:12px;border-radius:50%;background:#3b82f6;"></span>
+          <div style="flex:1;">
+            <div style="font-size:16px;font-weight:650;">Shadowing English</div>
+            <div style="font-size:13px;color:#64748b;">2/3 steps · just now</div>
+          </div>
+        </div>
+        <div class="h-group">TODAY</div>
+        <div class="h-row">
+          <span class="check-dot">✓</span>
+          <div style="flex:1;">
+            <div style="font-size:16px;font-weight:650;">Antigravity Workflow Live</div>
+            <div style="font-size:13px;color:#64748b;">4/4 steps · 5.2s · 4m ago</div>
+          </div>
+        </div>
+        <div class="h-row">
+          <span class="check-dot">✓</span>
+          <div style="flex:1;">
+            <div style="font-size:16px;font-weight:650;">Delivery Kalesh Fallback</div>
+            <div style="font-size:13px;color:#64748b;">4/4 steps · 1m12s · 18m ago</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const prog = (t, a, b) => clamp((t - a) / (b - a), 0, 1);
+const easeOut = x => 1 - Math.pow(1 - x, 3);
+
+window.film = {
+  duration: 4.8,
+  frame(t) {
+    document.getElementById('ae').setAttribute('stroke-dashoffset', String(-t * 50));
+    document.getElementById('tm').textContent = `${(11.0 + t).toFixed(1)}s`;
+
+    // Bubble tooltip appears at 0.4s
+    const pTip = easeOut(prog(t, 0.35, 0.85));
+    const tip = document.getElementById('btip');
+    tip.style.opacity = String(pTip);
+    tip.style.transform = `translateY(-50%) translateX(${(14 * (1 - pTip)).toFixed(1)}px)`;
+
+    // History popover slides in cleanly at 1.9s
+    const pHist = easeOut(prog(t, 1.85, 2.45));
+    const hpop = document.getElementById('hpop');
+    hpop.style.opacity = String(pHist);
+    hpop.style.transform = `translateY(${(-18 * (1 - pHist)).toFixed(1)}px) scale(${(0.96 + 0.04 * pHist).toFixed(4)})`;
+  }
+};
+</script>
+</body>
+</html>
