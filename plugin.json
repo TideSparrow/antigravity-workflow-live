@@ -7,8 +7,8 @@
     "name": "TideSparrow",
     "url": "https://github.com/TideSparrow"
   },
-  "homepage": "https://github.com/TideSparrow/workflow-live",
-  "repository": "https://github.com/TideSparrow/workflow-live",
+  "homepage": "https://github.com/TideSparrow/antigravity-workflow-live",
+  "repository": "https://github.com/TideSparrow/antigravity-workflow-live",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Open the Workflow Live side pane so I can watch execution progress",

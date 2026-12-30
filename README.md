@@ -2,152 +2,148 @@
   <img src="assets/logo.svg" alt="Workflow Live logo" width="104" />
 </p>
 
-<h1 align="center">Workflow Live</h1>
+<h1 align="center">Antigravity Workflow Live</h1>
 
 > A local-first real-time visual workflow graph plugin for Antigravity — watch every step of a Skill or multi-step agent task light up as it runs.
 
 > 专为 Antigravity 打造的本地优先实时工作流可视化插件：执行 Skill 或多步骤任务时，在侧边栏实时点亮每一个步骤节点、展开子操作分支、四边磁吸球切换会话并回放历史记录。
 
-[English](README_EN.md) · 中文
+English · [中文](README_ZH.md)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-0F766E.svg)](LICENSE)
-[![Platform: Antigravity](https://img.shields.io/badge/Platform-Antigravity%20Plugin-4F46E5.svg)](https://github.com/TideSparrow/workflow-live)
+[![Platform: Antigravity](https://img.shields.io/badge/Platform-Antigravity%20Plugin-4F46E5.svg)](https://github.com/TideSparrow/antigravity-workflow-live)
 [![MCP App](https://img.shields.io/badge/UI-MCP%20App%20(ui%3A%2F%2F)-0EA5E9.svg)](https://github.com/modelcontextprotocol/ext-apps)
 [![Node.js](https://img.shields.io/badge/Node.js-20%2B-16A34A?logo=nodedotjs&logoColor=white)](package.json)
-[![GitHub stars](https://img.shields.io/github/stars/TideSparrow/workflow-live?style=flat)](https://github.com/TideSparrow/workflow-live/stargazers)
-[![GitHub issues](https://img.shields.io/github/issues/TideSparrow/workflow-live)](https://github.com/TideSparrow/workflow-live/issues)
+[![GitHub stars](https://img.shields.io/github/stars/TideSparrow/antigravity-workflow-live?style=flat)](https://github.com/TideSparrow/antigravity-workflow-live/stargazers)
+[![GitHub issues](https://img.shields.io/github/issues/TideSparrow/antigravity-workflow-live)](https://github.com/TideSparrow/antigravity-workflow-live/issues)
 
-[界面预览](#界面预览) · [核心功能](#核心功能) · [工作原理](#工作原理) · [一键安装](#一键安装) · [本地开发](#本地开发) · [隐私与安全](#隐私与安全)
+[Screenshots](#screenshots) · [Key Features](#key-features) · [How It Works](#how-it-works) · [Quick Install](#quick-install) · [Development](#development) · [Privacy & Safety](#privacy--safety)
 
 ---
 
-## 界面预览
+## Screenshots
 
-| 画布视图 · 历史浮层与精简模式 | 实时节点与右侧子动作延伸分支 |
+| Canvas Mode · History Popover & Mini View | Live Nodes & Expandable Child Action Branch |
 | :---: | :---: |
-| <img src="assets/showcase/overview.jpg" alt="Workflow Live 画布模式、彩色语义图标节点与历史浮层" width="100%" /> | <img src="assets/showcase/live-branch.png" alt="运行中节点与右侧展开的子操作分支（读取/编辑/命令与报错高亮）" width="100%" /> |
-| Dify / Coze 风格彩色渐变语义图标节点、蓝紫渐变进度条、底部毛玻璃悬浮条与分组历史检索。 | 每个步骤节点自动挂载其内部执行的工具动作，向右侧延伸展示；点击文件卡片可直接打开源码。 |
+| <img src="assets/showcase/overview.jpg" alt="Workflow Live canvas mode with semantic colorful icon nodes and history popover" width="100%" /> | <img src="assets/showcase/live-branch.png" alt="Running workflow node with expandable right-side child action branch" width="100%" /> |
+| Dify / Coze inspired semantic icon cards, gradient progress bar, frosted floating dock, and searchable history popover. | Every step automatically collects its underlying tool actions into an expandable right-side branch; click any file card to open it in the side pane. |
 
 ---
 
-## 为什么做 Workflow Live
+## Why Workflow Live
 
-当 Agent 在执行复杂的 Skill 或长链路开发任务时，纯文本对话流往往会刷出几十条工具调用日志，很难一眼看清：
+When an AI agent runs a complex Skill or multi-step coding workflow, linear chat logs quickly fill up with dozens of tool calls. It becomes hard to see at a glance:
 
-- 现在究竟执行到第几步了？卡在哪里了？
-- 这一步里面具体读了哪些文件、改了哪几处代码、跑了什么命令？
-- 同时开了多个会话在后台跑任务时，各自进度怎么样？
+- Which exact step is running right now, and how long has it taken?
+- What files were read or edited and what commands ran inside each step?
+- When multiple conversations run in parallel, what is the live status of each one?
 
-**Workflow Live** 基于 Antigravity 官方的 **Plugin + MCP App + Lifecycle Hooks + Rules** 体系，把不可见的 Agent 执行过程变成一张**实时跳动、可交互、可回放**的彩色节点流程图。
-
----
-
-## 核心功能
-
-- **实时彩色语义节点画布**：自动根据步骤与工具类型匹配蓝紫（文件/扫描）、翠绿（代码/UI）、紫罗兰（AI/推理/子代理）、琥珀橙（命令/测试/交付）、玫红（分支决策）等渐变图标；支持串行、并行扇出与汇聚拓扑自动布局。
-- **节点右侧子动作延伸分支**：通过生命周期 Hook 自动把每次 `读取`、`编辑`、`写入`、`命令`、`搜索`、`子代理` 调用归属到对应的主步骤节点，在画布右侧优雅延伸展示；点击文件子卡片可直接跳转到 Antigravity 侧边栏打开对应源码。
-- **4 边磁吸可拖拽会话球列**：画布内置一排彩色渐变会话球（每个会话拥有固定专属色），按住手柄可自由拖拽并磁吸到画布的 **上 / 下 / 左 / 右** 任意边缘（贴左右自动竖排、贴上下自动横排）；悬停显示完整真实对话名与当前进度，一键切换对应工作流。
-- **真实对话名同步与历史回放**：通过本地 `ConversationService` 同步与 Antigravity 左侧边栏一致的真实对话标题；每轮新任务自动开新图并将上一轮归档到历史，支持按「进行中 / 今天 / 更早」分组搜索、回放、单条删除与一键清空；全屏页自动升级为「左侧历史列表 + 右侧大图回放」双栏视图。
-- **三重自动追踪机制**：
-  1. **声明式 DAG**：内置 `rules/AGENTS.md`，Agent 执行 Skill 或 3 步以上任务时自动通过 `flow_set_workflow` / `flow_update_node` 建图并推进状态。
-  2. **原生清单镜像**：自动捕获 Antigravity 原生 `update_steps` 清单并实时镜像为节点图。
-  3. **底层动作流兜底**：通过 `PreInvocation` / `PreToolUse` / `PostToolUse` / `Stop` 自动记录每次工具调用，并在任务结束时自动收尾，绝不卡在“执行中”。
-- **自适应双视图 + 亮暗双主题**：宽栏展示完整 DAG 画布，窄栏自动切为精致卡片流；完整接入 Antigravity 宿主 CSS 变量，亮色与暗色主题无缝融合。
-- **节点交互操作**：点击任意节点滑出底部一行式检查器，支持 **`↻ 重跑此步`**、**`问 Agent`** 与 **`引用到对话`**。
+**Workflow Live** uses Antigravity's native **Plugin + MCP App + Lifecycle Hooks + Rules** architecture to turn agent execution into a **live, interactive, replayable DAG workflow graph** right inside your side pane.
 
 ---
 
-## 工作原理
+## Key Features
+
+- **Colorful Semantic DAG Canvas**: Nodes automatically pick gradient semantic icons (files, code/UI, AI/subagents, shell/deploy, decisions) with automatic topological layout for sequential steps and parallel branches.
+- **Expandable Child Action Branches**: Lifecycle hooks bind every tool call (`read_file`, `edit_file`, `write_file`, `run_command`, `search_web`, `invoke_subagent`, MCP calls) to the active workflow node and extend them as a crisp branch to the right of the node. Clicking a file action opens the source file directly in Antigravity's side pane.
+- **4-Edge Magnetic Session Bubble Dock**: Each active or recent conversation appears as an individual color-coded bubble docked to the canvas edge. Drag the handle (`⋮⋮`) to snap the dock to the **top, bottom, left, or right** edge (auto-switching between vertical and horizontal layouts), hover any bubble to inspect its real conversation title and live progress, and click to switch instantly.
+- **Real Conversation Titles & History Replay**: Syncs real conversation titles from Antigravity's local `ConversationService`. Every new turn in a conversation automatically archives the previous finished run into history, with grouping (`Running` / `Today` / `Earlier`), search, single-item delete, clear-all, and a full-width dual-pane history browser in global sidebar mode.
+- **Three-Layer Automatic Tracking**:
+  1. **Declarative DAG**: Bundled `rules/AGENTS.md` guides agents to call `flow_set_workflow` and `flow_update_node` on Skills and multi-step tasks.
+  2. **Native Checklist Mirroring**: Automatically mirrors Antigravity's `update_steps` tool calls into a live graph.
+  3. **Hook Trace Fallback & Auto-Finish**: `PreInvocation`, `PreToolUse`, `PostToolUse`, and `Stop` hooks capture every tool call and cleanly finalize any in-flight nodes when a turn ends.
+- **Responsive Dual Views & Theme Sync**: Automatically switches between full DAG canvas (wide pane) and compact icon card list (narrow pane), fully synced with Antigravity's light and dark theme variables.
+- **One-Click Node Inspector**: Click any node to open a sleek single-row bottom inspector with **Rerun Step**, **Ask Agent**, and **Attach to Context**.
+
+---
+
+## How It Works
 
 ```text
-Antigravity Agent 执行任务
-  ├── 1. Agent 主动调用 MCP 工具 (flow_set_workflow / flow_update_node)
+Antigravity Agent Execution
+  ├── 1. Agent calls MCP tools (flow_set_workflow / flow_update_node)
   ├── 2. Lifecycle Hooks (PreInvocation / PreToolUse / PostToolUse / Stop)
-  │        └── 自动按会话与轮次写入本地状态 (${PLUGIN_DATA}/state.json)
-  │        └── 同步真实对话名 (ConversationService/ListConversations)
-  └── 3. 侧边栏 / 全屏 MCP App (ui://workflow-live/app.html)
-           └── 单文件前端通过 app-only 工具轮询最新状态并实时渲染 DAG 与子动作分支
+  │        └── Atomically persist per-turn state to ${PLUGIN_DATA}/state.json
+  │        └── Sync real conversation titles via ConversationService/ListConversations
+  └── 3. Side-Pane / Global MCP App (ui://workflow-live/app.html)
+           └── Single-file bundled UI polls via app-only tool and renders live DAG + child branches
 ```
 
-整个插件只暴露**唯一 1 个**侧边栏入口工具 `flow_open`（绑定 `aux_pane` 与 `global`），`flow_set_workflow` 与 `flow_update_node` 均为纯数据工具，确保推进多个步骤时**始终复用同一个侧边栏标签页**，不会重复弹出新标签。
+Only `flow_open` registers the `aux_pane` and `global` UI entrypoints; `flow_set_workflow` and `flow_update_node` are pure data tools so multi-step updates always refresh the **same** side-pane tab without spawning duplicate tabs.
 
 ---
 
-## 一键安装
+## Quick Install
 
-### 环境要求
+### Prerequisites
 
-- **Antigravity** 桌面端
-- **Node.js 20+** 与 `npm`
+- **Antigravity** desktop app
+- **Node.js 20+** and `npm`
 
-### macOS / Linux 快速安装
+### Install on macOS / Linux
 
 ```bash
-git clone https://github.com/TideSparrow/workflow-live.git
-cd workflow-live
+git clone https://github.com/TideSparrow/antigravity-workflow-live.git
+cd antigravity-workflow-live
 chmod +x install.sh
 ./install.sh
 ```
 
-安装脚本会自动完成依赖安装、单文件 UI 打包，并将插件部署到：
+This installs dependencies, builds the self-contained MCP App HTML bundle, and deploys the plugin to:
 
 ```text
 ~/.gemini/config/plugins/workflow-live/
 ```
 
-### 使用方式
+### Usage
 
-1. 打开 Antigravity（如果右侧 `+` 菜单尚未出现新插件，刷新界面或重启一次 Antigravity 即可）。
-2. 点击右侧边栏 **`+`** 按钮选择 **Workflow Live**（或从最左侧导航栏全屏打开），也可以直接在对话中对 Agent 说：**「打开流程图」**。
-3. 正常让 Agent 执行任意 Skill 或多步骤任务，即可在右侧实时查看节点进度、子动作分支与历史记录。
+1. Open Antigravity (refresh or restart once if the new plugin does not yet appear in the `+` menu).
+2. Click **`+`** in the right side pane and pick **Workflow Live** (or open **Workflow Live** from the left global sidebar), or simply ask the agent: *"Open Workflow Live"*.
+3. Run any Skill or multi-step task and watch the graph, child action branches, and session bubbles update in real time.
 
 ---
 
-## 本地开发
+## Development
 
 ```bash
-# 克隆仓库
-git clone https://github.com/TideSparrow/workflow-live.git
-cd workflow-live
+git clone https://github.com/TideSparrow/antigravity-workflow-live.git
+cd antigravity-workflow-live
 
-# 安装依赖
 npm install
-
-# 打包单文件 MCP App 前端 (输出到 ui/dist/app.html)
 npm run build:ui
 ```
 
-### 目录结构
+### Project Structure
 
 ```text
-workflow-live/
-├── plugin.json          # Antigravity 插件清单
-├── mcp_config.json      # 本地 stdio MCP Server 启动配置
-├── hooks.json           # PreInvocation / PreToolUse / PostToolUse / Stop 生命周期钩子
-├── rules/AGENTS.md      # 指导 Agent 执行多步任务时自动更新流程图
-├── hooks/track.mjs      # 轻量零依赖 Hook 追踪与会话标题同步脚本
+antigravity-workflow-live/
+├── plugin.json          # Antigravity plugin manifest
+├── mcp_config.json      # Local stdio MCP server config
+├── hooks.json           # PreInvocation / PreToolUse / PostToolUse / Stop hooks
+├── rules/AGENTS.md      # Rule guiding agents to keep the workflow graph updated
+├── hooks/track.mjs      # Zero-dependency lifecycle hook & title sync script
 ├── server/
-│   ├── index.mjs        # MCP Server（UI Resource + 声明式工作流工具 + App 轮询工具）
-│   └── store.mjs        # 原子读写本地状态与分轮历史管理
+│   ├── index.mjs        # MCP server (UI resource, workflow tools, app-only polling)
+│   └── store.mjs        # Atomic local JSON storage & per-turn history archiving
 ├── ui/
-│   ├── build.mjs        # esbuild 单文件内联打包脚本
+│   ├── build.mjs        # esbuild single-file HTML bundler
 │   └── src/
-│       ├── main.ts      # DAG 布局引擎、子动作延伸分支、4 边磁吸会话球与历史面板
-│       └── styles.css   # 亮/暗双主题样式系统
-├── assets/logo.svg      # 插件矢量图标
-└── install.sh           # 一键安装脚本
+│       ├── main.ts      # DAG layout, child action branches, 4-edge bubble dock, history UI
+│       └── styles.css   # Light & dark theme styling
+├── assets/logo.svg      # Plugin vector logo
+└── install.sh           # One-command installer script
 ```
 
 ---
 
-## 隐私与安全
+## Privacy & Safety
 
-- **100% 本地运行**：所有状态数据仅保存在本机 `${PLUGIN_DATA}/state.json`，不发送任何外部网络请求，不上传任何对话或代码内容。
-- **完全遵循官方扩展规范**：仅使用 Antigravity 官方公开的 Plugins、MCP Apps、Lifecycle Hooks 与本地 `ConversationService` 接口，不修改主程序或 `config.json`。
-- **随时可移除**：在 Antigravity 插件页面关闭开关，或直接删除 `~/.gemini/config/plugins/workflow-live` 目录即可彻底卸载。
+- **100% Local-First**: All workflow state stays on your machine in `${PLUGIN_DATA}/state.json`. Zero external network calls, zero telemetry.
+- **Official Extension APIs Only**: Uses documented Antigravity Plugins, MCP Apps, Lifecycle Hooks, and local `ConversationService` APIs without modifying app binaries or `config.json`.
+- **Easy Removal**: Disable it on the Antigravity Plugins page or delete `~/.gemini/config/plugins/workflow-live`.
 
 ---
 
-## 开源协议
+## License
 
-本项目基于 [MIT License](LICENSE) 开源。
+Released under the [MIT License](LICENSE).
