@@ -14,6 +14,7 @@ import {
   getLatestRunForConversation,
   computeRunStatus,
 } from './store.mjs';
+import { listInstalledSkills, parseSkillFlow } from './skills.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_URI = 'ui://workflow-live/app.html';
@@ -429,6 +430,50 @@ server.registerTool(
     return {
       content: [{ type: 'text', text: 'cleared' }],
       structuredContent: getSnapshot({ preferUserFocused: true }),
+    };
+  }
+);
+
+// 6. App-only tool to list all installed Antigravity skills
+server.registerTool(
+  'flow_list_skills',
+  {
+    title: 'List Installed Skills',
+    description: 'Internal app tool to list locally installed SKILL.md definitions.',
+    inputSchema: {},
+    _meta: APP_ONLY_META,
+  },
+  async () => {
+    const skills = listInstalledSkills();
+    return {
+      content: [{ type: 'text', text: `Found ${skills.length} skills` }],
+      structuredContent: { skills },
+    };
+  }
+);
+
+// 7. App-only tool to parse a selected SKILL.md into a visual workflow graph
+server.registerTool(
+  'flow_parse_skill',
+  {
+    title: 'Parse Skill Execution Flow',
+    description: 'Internal app tool to parse a SKILL.md file into a static workflow DAG.',
+    inputSchema: {
+      filePath: z.string(),
+    },
+    _meta: APP_ONLY_META,
+  },
+  async ({ filePath }) => {
+    const parsed = parseSkillFlow(filePath);
+    if (!parsed) {
+      return {
+        content: [{ type: 'text', text: 'Skill file not found' }],
+        structuredContent: { error: 'Skill file not found' },
+      };
+    }
+    return {
+      content: [{ type: 'text', text: `Parsed ${parsed.skillName} (${parsed.nodes.length} steps)` }],
+      structuredContent: parsed,
     };
   }
 );

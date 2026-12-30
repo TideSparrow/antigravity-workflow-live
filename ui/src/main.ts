@@ -77,6 +77,24 @@ interface Snapshot {
   serverTime?: number;
 }
 
+interface InstalledSkill {
+  id: string;
+  name: string;
+  description: string;
+  source: 'user' | 'agents' | 'plugin' | 'builtin';
+  pluginName?: string | null;
+  filePath: string;
+}
+
+interface ParsedSkillFlow {
+  skillName: string;
+  description: string;
+  filePath: string;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  traces: TraceItem[];
+}
+
 const NODE_W = 248;
 const NODE_H = 84;
 const GAP_X = 36;
@@ -102,13 +120,22 @@ let replayRunId: string | null = null;
 let selectedNodeId: string | null = null;
 let expandedNodeId: string | null = null;
 let userCollapsedExpanded = false;
-let viewMode: 'graph' | 'mini' | 'trace' = 'graph';
+let viewMode: 'graph' | 'mini' | 'skills' | 'trace' = 'graph';
 let userPickedView = false;
 let historyOpen = false;
 let moreMenuOpen = false;
 let historyQuery = '';
 let canSendMessage = false;
 let canUpdateContext = false;
+
+// Skills flow viewer state
+let installedSkills: InstalledSkill[] = [];
+let skillsLoaded = false;
+let skillPickerOpen = false;
+let skillQuery = '';
+let skillSourceFilter: 'all' | 'user' | 'plugin' | 'builtin' = 'all';
+let selectedSkillPath: string | null = null;
+let parsedSkillFlow: ParsedSkillFlow | null = null;
 
 // Pan & zoom state
 let panX = 0;
@@ -603,12 +630,142 @@ function positionOrb() {
   el.style.top = `${top}px`;
 }
 
+const SKILL_SRC_LABELS: Record<string, string> = {
+  user: '用户',
+  agents: '用户',
+  plugin: '插件',
+  builtin: '内置',
+};
+
+async function loadInstalledSkills() {
+  try {
+    const res = await app.callServerTool({ name: 'flow_list_skills', arguments: {} });
+    const list = (res?.structuredContent as any)?.skills;
+    if (Array.isArray(list)) {
+      installedSkills = list;
+      skillsLoaded = true;
+      if (!selectedSkillPath && installedSkills.length > 0) {
+        await selectSkill(installedSkills[0].filePath);
+      } else {
+        render();
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function selectSkill(filePath: string) {
+  selectedSkillPath = filePath;
+  skillPickerOpen = false;
+  selectedNodeId = null;
+  expandedNodeId = null;
+  userCollapsedExpanded = false;
+  hasUserPanned = false;
+  try {
+    const res = await app.callServerTool({
+      name: 'flow_parse_skill',
+      arguments: { filePath },
+    });
+    const sc = res?.structuredContent as any;
+    if (sc && Array.isArray(sc.nodes)) {
+      parsedSkillFlow = sc as ParsedSkillFlow;
+    }
+  } catch {
+    // ignore
+  }
+  render();
+}
+
+function renderSkillPopover(): string {
+  const q = skillQuery.trim().toLowerCase();
+  const filtered = installedSkills.filter((s) => {
+    if (skillSourceFilter === 'user' && s.source !== 'user' && s.source !== 'agents') return false;
+    if (skillSourceFilter === 'plugin' && s.source !== 'plugin') return false;
+    if (skillSourceFilter === 'builtin' && s.source !== 'builtin') return false;
+    if (!q) return true;
+    return (
+      s.name.toLowerCase().includes(q) ||
+      (s.description || '').toLowerCase().includes(q) ||
+      (s.pluginName || '').toLowerCase().includes(q)
+    );
+  });
+
+  const tabs: Array<{ key: 'all' | 'user' | 'plugin' | 'builtin'; label: string }> = [
+    { key: 'all', label: `全部 (${installedSkills.length})` },
+    { key: 'user', label: '用户' },
+    { key: 'plugin', label: '插件' },
+    { key: 'builtin', label: '内置' },
+  ];
+
+  return `
+    <div class="skill-popover" id="skill-popover">
+      <div class="history-search-wrap">
+        <input class="history-search" id="skill-search-input" type="text" placeholder="搜索已安装的 Skill 名称或用途..." value="${escapeHtml(
+          skillQuery
+        )}" />
+      </div>
+      <div class="skill-filter-tabs">
+        ${tabs
+          .map(
+            (t) =>
+              `<button class="skill-filter-chip ${skillSourceFilter === t.key ? 'active' : ''}" data-skill-filter="${t.key}">${t.label}</button>`
+          )
+          .join('')}
+      </div>
+      <div class="history-list">
+        ${
+          filtered.length === 0
+            ? '<div class="empty-state" style="padding:20px 12px;"><div class="empty-desc">没有匹配的 Skill</div></div>'
+            : filtered
+                .map(
+                  (s) => `
+                  <div class="skill-item ${s.filePath === selectedSkillPath ? 'active' : ''}" data-skill-path="${escapeHtml(
+                    s.filePath
+                  )}">
+                    <div class="skill-item-top">
+                      <span class="skill-item-name">${escapeHtml(s.name)}</span>
+                      <span class="skill-src-tag">${escapeHtml(
+                        s.pluginName ? `${SKILL_SRC_LABELS[s.source]} · ${s.pluginName}` : SKILL_SRC_LABELS[s.source] || s.source
+                      )}</span>
+                    </div>
+                    ${
+                      s.description
+                        ? `<div class="skill-item-desc">${escapeHtml(s.description)}</div>`
+                        : ''
+                    }
+                  </div>`
+                )
+                .join('')
+        }
+      </div>
+    </div>
+  `;
+}
+
 function render() {
   const root = document.getElementById('app');
   if (!root) return;
 
-  const isGlobalWide = window.innerWidth >= 860;
-  const run = snapshot.activeRun;
+  const isSkillMode = viewMode === 'skills';
+  const skillAsRun: WorkflowRun | null =
+    isSkillMode && parsedSkillFlow
+      ? {
+          id: `skill:${parsedSkillFlow.filePath}`,
+          title: parsedSkillFlow.skillName,
+          conversationTitle: parsedSkillFlow.skillName,
+          source: 'workflow',
+          status: 'idle',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          nodes: parsedSkillFlow.nodes,
+          edges: parsedSkillFlow.edges,
+          traces: parsedSkillFlow.traces,
+        }
+      : null;
+
+  const isGlobalWide = window.innerWidth >= 860 && !isSkillMode;
+  const run = isSkillMode ? skillAsRun : snapshot.activeRun;
   const { nodes, edges, isAutoTraceGraph } = getEffectiveGraph(run);
   const doneCount = nodes.filter((n) => n.status === 'done' || n.status === 'skipped').length;
   const totalCount = nodes.length;
@@ -638,7 +795,17 @@ function render() {
   }
 
   let mainContent = '';
-  if (!run || (nodes.length === 0 && (run.traces || []).length === 0)) {
+  if (isSkillMode && !parsedSkillFlow) {
+    mainContent = `
+      <div class="empty-state">
+        <div class="sem-icon sem-violet" style="width:44px;height:44px;border-radius:13px;">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>
+        </div>
+        <div class="empty-title">${skillsLoaded ? '选择一个 Skill 查看执行流程' : '正在扫描本机已安装的 Skill...'}</div>
+        <div class="empty-desc">点击上方 Skill 选择器，无需翻看长文档即可预览每个 Skill 的完整步骤图，并一键让 Agent 执行。</div>
+      </div>
+    `;
+  } else if (!run || (nodes.length === 0 && (run.traces || []).length === 0)) {
     mainContent = `
       <div class="empty-state">
         <div class="sem-icon sem-violet" style="width:44px;height:44px;border-radius:13px;">
@@ -933,15 +1100,24 @@ function render() {
         </div>
         <div class="inspector-actions">
           ${
-            canSendMessage
-              ? `<button class="btn primary" id="btn-rerun-step">↻ 重跑此步</button>
-                 <button class="btn" id="btn-explain-step">问 Agent</button>`
-              : ''
-          }
-          ${
-            canUpdateContext
-              ? `<button class="btn" id="btn-attach-ctx">引用到对话</button>`
-              : ''
+            isSkillMode && parsedSkillFlow
+              ? `<button class="btn" id="btn-open-skill-md">📄 打开 SKILL.md</button>
+                 ${
+                   canSendMessage
+                     ? `<button class="btn primary" id="btn-run-skill-step">▶ 从此步执行 Skill</button>`
+                     : ''
+                 }`
+              : `${
+                  canSendMessage
+                    ? `<button class="btn primary" id="btn-rerun-step">↻ 重跑此步</button>
+                       <button class="btn" id="btn-explain-step">问 Agent</button>`
+                    : ''
+                }
+                ${
+                  canUpdateContext
+                    ? `<button class="btn" id="btn-attach-ctx">引用到对话</button>`
+                    : ''
+                }`
           }
           <button class="btn-close" id="btn-close-inspector" title="关闭">✕</button>
         </div>
@@ -979,8 +1155,9 @@ function render() {
               <div class="seg-control">
                 <button class="seg-btn ${viewMode === 'graph' ? 'active' : ''}" id="tab-graph">画布</button>
                 <button class="seg-btn ${viewMode === 'mini' ? 'active' : ''}" id="tab-mini">精简</button>
+                <button class="seg-btn ${viewMode === 'skills' ? 'active' : ''}" id="tab-skills">Skills</button>
                 <button class="seg-btn ${viewMode === 'trace' ? 'active' : ''}" id="tab-trace">日志${
-                  run?.traces?.length ? `<span class="seg-count">${run.traces.length}</span>` : ''
+                  !isSkillMode && run?.traces?.length ? `<span class="seg-count">${run.traces.length}</span>` : ''
                 }</button>
               </div>
               <div class="more-wrap">
@@ -998,7 +1175,7 @@ function render() {
             </div>
           </div>
           ${
-            run && totalCount > 0
+            !isSkillMode && run && totalCount > 0
               ? `
               <div class="sub-bar">
                 <div class="progress-track">
@@ -1018,7 +1195,34 @@ function render() {
           }
         </div>
         ${
-          replayRunId
+          isSkillMode
+            ? `
+            <div class="skill-bar">
+              <button class="skill-picker-btn ${skillPickerOpen ? 'open' : ''}" id="btn-skill-picker" title="点击切换已安装的 Skill">
+                <span>🧩</span>
+                <span class="skill-picker-name">${escapeHtml(
+                  parsedSkillFlow?.skillName || `选择 Skill (${installedSkills.length})`
+                )}</span>
+                ${chevronSvg}
+              </button>
+              <div class="skill-bar-actions">
+                ${
+                  parsedSkillFlow
+                    ? `<button class="btn" id="btn-skill-open-file" title="在侧边栏打开 SKILL.md">📄 源码</button>`
+                    : ''
+                }
+                ${
+                  parsedSkillFlow && canSendMessage
+                    ? `<button class="btn primary" id="btn-skill-run-now" title="让 Agent 按这个 Skill 开始执行">▶ 执行</button>`
+                    : ''
+                }
+              </div>
+              ${skillPickerOpen ? renderSkillPopover() : ''}
+            </div>`
+            : ''
+        }
+        ${
+          !isSkillMode && replayRunId
             ? `
             <div class="replay-banner">
               <span>🕒 正在回放历史记录</span>
@@ -1027,13 +1231,13 @@ function render() {
             : ''
         }
         ${
-          !isGlobalWide && historyOpen
+          !isSkillMode && !isGlobalWide && historyOpen
             ? `<div class="history-popover" id="history-popover">${renderHistoryContent(run?.id ?? null)}</div>`
             : ''
         }
         <div class="workspace" id="workspace">
           ${mainContent}
-          ${renderSessionOrb(run?.id ?? null)}
+          ${!isSkillMode ? renderSessionOrb(run?.id ?? null) : ''}
           ${inspectorHtml}
         </div>
       </div>
@@ -1054,6 +1258,18 @@ function bindEvents(nodes: WorkflowNode[]) {
     viewMode = 'mini';
     userPickedView = true;
     render();
+  });
+  document.getElementById('tab-skills')?.addEventListener('click', () => {
+    viewMode = 'skills';
+    userPickedView = true;
+    selectedNodeId = null;
+    expandedNodeId = null;
+    historyOpen = false;
+    moreMenuOpen = false;
+    render();
+    if (!skillsLoaded) {
+      loadInstalledSkills();
+    }
   });
   document.getElementById('tab-trace')?.addEventListener('click', () => {
     viewMode = 'trace';
@@ -1273,9 +1489,97 @@ function bindEvents(nodes: WorkflowNode[]) {
     });
   }
 
+  // Skills picker & actions
+  document.getElementById('btn-skill-picker')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    skillPickerOpen = !skillPickerOpen;
+    render();
+    if (skillPickerOpen) {
+      (document.getElementById('skill-search-input') as HTMLInputElement | null)?.focus();
+    }
+  });
+
+  const skillSearchEl = document.getElementById('skill-search-input') as HTMLInputElement | null;
+  if (skillSearchEl) {
+    skillSearchEl.addEventListener('click', (e) => e.stopPropagation());
+    skillSearchEl.addEventListener('input', (e) => {
+      skillQuery = (e.target as HTMLInputElement).value;
+      const pos = (e.target as HTMLInputElement).selectionStart;
+      render();
+      const next = document.getElementById('skill-search-input') as HTMLInputElement | null;
+      if (next) {
+        next.focus();
+        if (pos !== null) next.setSelectionRange(pos, pos);
+      }
+    });
+  }
+
+  document.querySelectorAll('.skill-filter-chip').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      skillSourceFilter = ((btn as HTMLElement).dataset.skillFilter as any) || 'all';
+      render();
+    });
+  });
+
+  document.querySelectorAll('.skill-item').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const fp = (el as HTMLElement).dataset.skillPath;
+      if (fp) selectSkill(fp);
+    });
+  });
+
+  const openSkillMd = async () => {
+    if (!parsedSkillFlow?.filePath) return;
+    try {
+      await (app as any).request(
+        {
+          method: 'com.google.antigravity/toggle-aux-pane',
+          params: { tabType: 'fileView', uri: `file://${parsedSkillFlow.filePath}` },
+        },
+        { parse: (x: any) => x }
+      );
+    } catch {
+      // ignore
+    }
+  };
+  document.getElementById('btn-skill-open-file')?.addEventListener('click', openSkillMd);
+  document.getElementById('btn-open-skill-md')?.addEventListener('click', openSkillMd);
+
+  document.getElementById('btn-skill-run-now')?.addEventListener('click', async () => {
+    if (!parsedSkillFlow || !canSendMessage) return;
+    viewMode = 'graph';
+    render();
+    await app.sendMessage({
+      role: 'user',
+      content: [
+        {
+          type: 'text',
+          text: `请阅读并按 Skill「${parsedSkillFlow.skillName}」(${parsedSkillFlow.filePath}) 的流程开始执行，并实时更新 Workflow Live 流程图。`,
+        },
+      ],
+    });
+  });
+
+  document.getElementById('btn-run-skill-step')?.addEventListener('click', async () => {
+    if (!parsedSkillFlow || !selectedNode || !canSendMessage) return;
+    viewMode = 'graph';
+    render();
+    await app.sendMessage({
+      role: 'user',
+      content: [
+        {
+          type: 'text',
+          text: `请阅读 Skill「${parsedSkillFlow.skillName}」(${parsedSkillFlow.filePath})，重点从步骤「${selectedNode.title}」开始执行，并实时更新 Workflow Live 流程图。`,
+        },
+      ],
+    });
+  });
+
   // Isolate wheel & pointer events on floating overlays so scrolling them NEVER pans or zooms the canvas
   document
-    .querySelectorAll('.history-popover, .history-sidebar, .orb-dock, .more-menu, .inspector, .floating-dock')
+    .querySelectorAll('.history-popover, .skill-popover, .history-sidebar, .orb-dock, .more-menu, .inspector, .floating-dock')
     .forEach((el) => {
       el.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
       el.addEventListener('mousedown', (e) => e.stopPropagation());
@@ -1439,6 +1743,10 @@ function bindEvents(nodes: WorkflowNode[]) {
     }
     if (orbOpen && !t.closest('#session-orb')) {
       orbOpen = false;
+      changed = true;
+    }
+    if (skillPickerOpen && !t.closest('#skill-popover, #btn-skill-picker')) {
+      skillPickerOpen = false;
       changed = true;
     }
     if (changed) render();
