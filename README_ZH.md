@@ -54,6 +54,8 @@ https://github.com/user-attachments/assets/611a69ff-d04a-4122-86b8-0dcde0ba0845
 
 ## 核心功能
 
+- **一级双模式导航（`⚡ 实时执行 | 🧩 Skill 流程`）**：顶部最左侧一键切换「实时执行监控」与「Skill 静态流程图浏览」，互不干扰。
+- **零 Token Skill 流程图预览（不用执行就能看）**：自动扫描本机安装的所有 `SKILL.md`（支持按用户 / 插件 / 内置分类筛选与实时搜索），纯本地解析为彩色步骤流程图与可展开子要点分支；宽屏/全屏自动切换为**左侧目录 + 右侧大图**双栏视图，支持一键打开 `SKILL.md` 源码或让 Agent 开始执行。
 - **实时彩色语义节点画布**：自动根据步骤与工具类型匹配蓝紫（文件/扫描）、翠绿（代码/UI）、紫罗兰（AI/推理/子代理）、琥珀橙（命令/测试/交付）、玫红（分支决策）等渐变图标；支持串行、并行扇出与汇聚拓扑自动布局。
 - **节点右侧子动作延伸分支**：通过生命周期 Hook 自动把每次 `读取`、`编辑`、`写入`、`命令`、`搜索`、`子代理` 调用归属到对应的主步骤节点，在画布右侧优雅延伸展示；点击文件子卡片可直接跳转到 Antigravity 侧边栏打开对应源码。
 - **4 边磁吸可拖拽会话球列**：画布内置一排彩色渐变会话球（每个会话拥有固定专属色），按住手柄可自由拖拽并磁吸到画布的 **上 / 下 / 左 / 右** 任意边缘（贴左右自动竖排、贴上下自动横排）；悬停显示完整真实对话名与当前进度，一键切换对应工作流。
@@ -138,6 +140,7 @@ antigravity-workflow-live/
 ├── hooks/track.mjs      # 轻量零依赖 Hook 追踪与会话标题同步脚本
 ├── server/
 │   ├── index.mjs        # MCP Server（UI Resource + 声明式工作流工具 + App 轮询工具）
+│   ├── skills.mjs       # 本机 Skill 扫描器与零 Token SKILL.md 流程图解析器
 │   └── store.mjs        # 原子读写本地状态与分轮历史管理
 ├── ui/
 │   ├── build.mjs        # esbuild 单文件内联打包脚本
@@ -150,9 +153,10 @@ antigravity-workflow-live/
 
 ---
 
-## 隐私与安全
+## 隐私、Token 消耗与安全
 
 - **100% 本地运行**：所有状态数据仅保存在本机 `${PLUGIN_DATA}/state.json`，不发送任何外部网络请求，不上传任何对话或代码内容。
+- **极低 Token 与性能开销**：生命周期 Hook 追踪、侧边栏轮询、历史回放与 **Skill 流程图预览** 均为纯本地运行，**完全 0 Token**；仅在 3 步以上复杂任务中由 `rules/AGENTS.md` 触发极少量工具调用（删除 `rules/AGENTS.md` 可实现绝对 0 额外 Token）。
 - **完全遵循官方扩展规范**：仅使用 Antigravity 官方公开的 Plugins、MCP Apps、Lifecycle Hooks 与本地 `ConversationService` 接口，不修改主程序或 `config.json`。
 - **随时可移除**：在 Antigravity 插件页面关闭开关，或直接删除 `~/.gemini/config/plugins/workflow-live` 目录即可彻底卸载。
 

@@ -54,6 +54,8 @@ When an AI agent runs a complex Skill or multi-step coding workflow, linear chat
 
 ## Key Features
 
+- **Dual Primary Modes (`⚡ Live Runs | 🧩 Skill Flows`)**: Switch cleanly at the top between watching live agent execution and browsing static execution graphs of every locally installed Skill.
+- **Zero-Token Skill Flow Viewer**: Automatically scans installed `SKILL.md` files (user, agent, plugin, and built-in skills) and parses them locally into interactive DAG flowcharts with expandable sub-items—preview how any Skill works **without running it or spending a single token**. Wide panes automatically switch to a dual-pane directory + graph layout, with one-click jump to `SKILL.md` or run.
 - **Colorful Semantic DAG Canvas**: Nodes automatically pick gradient semantic icons (files, code/UI, AI/subagents, shell/deploy, decisions) with automatic topological layout for sequential steps and parallel branches.
 - **Expandable Child Action Branches**: Lifecycle hooks bind every tool call (`read_file`, `edit_file`, `write_file`, `run_command`, `search_web`, `invoke_subagent`, MCP calls) to the active workflow node and extend them as a crisp branch to the right of the node. Clicking a file action opens the source file directly in Antigravity's side pane.
 - **4-Edge Magnetic Session Bubble Dock**: Each active or recent conversation appears as an individual color-coded bubble docked to the canvas edge. Drag the handle (`⋮⋮`) to snap the dock to the **top, bottom, left, or right** edge (auto-switching between vertical and horizontal layouts), hover any bubble to inspect its real conversation title and live progress, and click to switch instantly.
@@ -134,6 +136,7 @@ antigravity-workflow-live/
 ├── hooks/track.mjs      # Zero-dependency lifecycle hook & title sync script
 ├── server/
 │   ├── index.mjs        # MCP server (UI resource, workflow tools, app-only polling)
+│   ├── skills.mjs       # Local Skill scanner & zero-token SKILL.md flow parser
 │   └── store.mjs        # Atomic local JSON storage & per-turn history archiving
 ├── ui/
 │   ├── build.mjs        # esbuild single-file HTML bundler
@@ -146,9 +149,10 @@ antigravity-workflow-live/
 
 ---
 
-## Privacy & Safety
+## Privacy, Token Cost & Safety
 
 - **100% Local-First**: All workflow state stays on your machine in `${PLUGIN_DATA}/state.json`. Zero external network calls, zero telemetry.
+- **Minimal Token & Resource Footprint**: Lifecycle hooks, side-pane polling, history replay, and the **Skill Flow Viewer** use **0 LLM tokens** (pure local Node.js). Only optional agent-authored DAG calls (`rules/AGENTS.md`) use a tiny fraction of tokens on 3+ step tasks—remove `rules/AGENTS.md` if you want strictly zero token overhead.
 - **Official Extension APIs Only**: Uses documented Antigravity Plugins, MCP Apps, Lifecycle Hooks, and local `ConversationService` APIs without modifying app binaries or `config.json`.
 - **Easy Removal**: Disable it on the Antigravity Plugins page or delete `~/.gemini/config/plugins/workflow-live`.
 
