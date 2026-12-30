@@ -1,0 +1,1553 @@
+import {
+  App,
+  applyDocumentTheme,
+  applyHostStyleVariables,
+} from '@modelcontextprotocol/ext-apps';
+
+type NodeStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
+
+interface WorkflowNode {
+  id: string;
+  title: string;
+  description?: string;
+  type?: 'start' | 'step' | 'decision' | 'human' | 'subagent' | 'end' | 'tool';
+  status: NodeStatus;
+  summary?: string;
+  error?: string | null;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+}
+
+interface WorkflowEdge {
+  from: string;
+  to: string;
+  label?: string;
+}
+
+interface TraceItem {
+  id: string;
+  nodeId?: string | null;
+  stepIdx?: number | null;
+  tool: string;
+  verb?: string;
+  kind?: string;
+  filePath?: string | null;
+  label?: string;
+  status: 'running' | 'done' | 'failed';
+  error?: string | null;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+}
+
+interface WorkflowRun {
+  id: string;
+  conversationId?: string | null;
+  title: string;
+  conversationTitle?: string;
+  source: 'workflow' | 'steps' | 'hooks';
+  status: 'running' | 'done' | 'failed' | 'idle';
+  createdAt: number;
+  updatedAt: number;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  traces: TraceItem[];
+}
+
+interface RunSummary {
+  id: string;
+  conversationId?: string | null;
+  title: string;
+  conversationTitle?: string;
+  currentStepTitle?: string;
+  status: string;
+  source: string;
+  nodeCount: number;
+  doneCount: number;
+  traceCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+interface Snapshot {
+  activeRunId: string | null;
+  activeRun: WorkflowRun | null;
+  boundConversationId?: string | null;
+  lastUserConversationId?: string | null;
+  runs: RunSummary[];
+  serverTime?: number;
+}
+
+const NODE_W = 248;
+const NODE_H = 84;
+const GAP_X = 36;
+const GAP_Y = 56;
+const PAD = 42;
+
+const STATUS_LABELS: Record<string, string> = {
+  running: '执行中',
+  done: '已完成',
+  failed: '出错',
+  pending: '待执行',
+  skipped: '已跳过',
+  idle: '就绪',
+};
+
+const app = new App({ name: 'Workflow Live', version: '2.0.0' }, {});
+
+let snapshot: Snapshot = { activeRunId: null, activeRun: null, runs: [] };
+// Conversation this pane belongs to (follows new turns in THIS conversation, never hijacked by background sessions)
+let boundConversationId: string | null = null;
+// Non-null only when the user explicitly clicked a historical run to replay it
+let replayRunId: string | null = null;
+let selectedNodeId: string | null = null;
+let expandedNodeId: string | null = null;
+let userCollapsedExpanded = false;
+let viewMode: 'graph' | 'mini' | 'trace' = 'graph';
+let userPickedView = false;
+let historyOpen = false;
+let moreMenuOpen = false;
+let historyQuery = '';
+let canSendMessage = false;
+let canUpdateContext = false;
+
+// Pan & zoom state
+let panX = 0;
+let panY = 0;
+let scale = 1;
+let hasUserPanned = false;
+let isDragging = false;
+let dragStartX = 0;
+let dragStartY = 0;
+let lastGraphKey = '';
+let lastLayout = {
+  positions: new Map<string, { x: number; y: number }>(),
+  totalW: 400,
+  totalH: 300,
+};
+
+// 4-edge magnetic draggable session orb state
+let orbDock: 'right' | 'left' | 'top' | 'bottom' = 'right';
+let orbRatio = 0.42; // relative position along the docked edge (0..1)
+let orbOpen = false;
+let orbDragging = false;
+let orbMoved = false;
+let orbPosX = 0;
+let orbPosY = 0;
+let orbStartClientX = 0;
+let orbStartClientY = 0;
+let orbStartLeft = 0;
+let orbStartTop = 0;
+
+function escapeHtml(str: string): string {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatDuration(startedAt?: number | null, finishedAt?: number | null): string {
+  if (!startedAt) return '';
+  const end = finishedAt || Date.now();
+  const ms = Math.max(0, end - startedAt);
+  if (ms < 1000) return `${ms}ms`;
+  const sec = ms / 1000;
+  if (sec < 60) return `${sec.toFixed(1)}s`;
+  const min = Math.floor(sec / 60);
+  const rem = Math.round(sec % 60);
+  return `${min}m${rem < 10 ? '0' : ''}${rem}s`;
+}
+
+function formatRelativeTime(ts?: number): string {
+  if (!ts) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return '刚刚';
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return `${min}分钟前`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}小时前`;
+  const day = Math.floor(hr / 24);
+  return `${day}天前`;
+}
+
+function isToday(ts?: number): boolean {
+  if (!ts) return false;
+  const d = new Date(ts);
+  const now = new Date();
+  return (
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate()
+  );
+}
+
+// Semantic Dify/Coze colorful icon matching
+function getSemanticIcon(node: WorkflowNode): { cls: string; svg: string } {
+  const text = `${node.title} ${node.description || ''} ${node.summary || ''}`.toLowerCase();
+  const type = node.type || 'step';
+
+  const svgs = {
+    folder: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>`,
+    code: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
+    sparkle: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>`,
+    rocket: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/></svg>`,
+    terminal: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>`,
+    branch: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>`,
+    globe: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>`,
+    user: `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`,
+  };
+
+  if (type === 'end' || /完成|验收|交付|发布|deploy|publish|finish|done/.test(text)) {
+    return { cls: 'sem-amber', svg: svgs.rocket };
+  }
+  if (type === 'decision' || /分支|判断|决策|review|branch/.test(text)) {
+    return { cls: 'sem-rose', svg: svgs.branch };
+  }
+  if (type === 'human' || /确认|人工|审批/.test(text)) {
+    return { cls: 'sem-amber', svg: svgs.user };
+  }
+  if (type === 'subagent' || /subagent|agent|ai|设计|规划|分析|推理|隔离|状态|state|mock/.test(text)) {
+    return { cls: 'sem-violet', svg: svgs.sparkle };
+  }
+  if (/ui|html|css|代码|编辑|打包|构建|build|edit|write|code|bundle|样式|组件/.test(text)) {
+    return { cls: 'sem-emerald', svg: svgs.code };
+  }
+  if (/run_command|命令|终端|测试|test|npm|shell|refresh|重启/.test(text)) {
+    return { cls: 'sem-amber', svg: svgs.terminal };
+  }
+  if (/web|search|browser|http|url|网页|搜索/.test(text)) {
+    return { cls: 'sem-sky', svg: svgs.globe };
+  }
+  return { cls: 'sem-blue', svg: svgs.folder };
+}
+
+function getNodeActions(run: WorkflowRun | null, nodes: WorkflowNode[]): Map<string, TraceItem[]> {
+  const map = new Map<string, TraceItem[]>();
+  if (!run || !run.traces || run.traces.length === 0 || nodes.length === 0) return map;
+  for (const n of nodes) map.set(n.id, []);
+
+  for (const t of run.traces) {
+    if (t.nodeId && map.has(t.nodeId)) {
+      map.get(t.nodeId)!.push(t);
+      continue;
+    }
+    // Fallback for older traces without explicit nodeId: match by timestamp window
+    const ts = t.startedAt || t.finishedAt || 0;
+    if (!ts) continue;
+    const matched = nodes.find((n) => {
+      if (!n.startedAt) return false;
+      const end = n.finishedAt || Date.now() + 60000;
+      return ts >= n.startedAt - 2500 && ts <= end + 2500;
+    });
+    if (matched) {
+      map.get(matched.id)!.push(t);
+    }
+  }
+  return map;
+}
+
+function getTraceVerbAndKind(t: TraceItem): { verb: string; kind: string } {
+  if (t.verb && t.kind) return { verb: t.verb, kind: t.kind };
+  const map: Record<string, { verb: string; kind: string }> = {
+    read_file: { verb: '读取', kind: 'read' },
+    edit_file: { verb: '编辑', kind: 'edit' },
+    write_file: { verb: '写入', kind: 'edit' },
+    run_command: { verb: '命令', kind: 'cmd' },
+    search_web: { verb: '搜索', kind: 'web' },
+    invoke_subagent: { verb: '子代理', kind: 'ai' },
+    call_mcp_tool: { verb: 'MCP', kind: 'mcp' },
+  };
+  return map[t.tool] || { verb: t.tool.slice(0, 6), kind: 'tool' };
+}
+
+function getEffectiveGraph(run: WorkflowRun | null): {
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  isAutoTraceGraph: boolean;
+} {
+  if (!run) return { nodes: [], edges: [], isAutoTraceGraph: false };
+  if (run.nodes && run.nodes.length > 0) {
+    return { nodes: run.nodes, edges: run.edges || [], isAutoTraceGraph: false };
+  }
+  const traces = (run.traces || []).slice(-24);
+  const nodes: WorkflowNode[] = traces.map((t, idx) => ({
+    id: t.id || `trace_${idx}`,
+    title: t.label || t.tool,
+    description: t.tool,
+    type: 'tool',
+    status: t.status,
+    summary: t.error ? `Error: ${t.error}` : t.tool,
+    error: t.error,
+    startedAt: t.startedAt,
+    finishedAt: t.finishedAt,
+  }));
+  const edges: WorkflowEdge[] = [];
+  for (let i = 0; i < nodes.length - 1; i++) {
+    edges.push({ from: nodes[i].id, to: nodes[i + 1].id });
+  }
+  return { nodes, edges, isAutoTraceGraph: true };
+}
+
+function computeLayout(nodes: WorkflowNode[], edges: WorkflowEdge[]) {
+  const inDegree = new Map<string, number>();
+  const adj = new Map<string, string[]>();
+  const nodeMap = new Map<string, WorkflowNode>();
+
+  for (const n of nodes) {
+    nodeMap.set(n.id, n);
+    inDegree.set(n.id, 0);
+    adj.set(n.id, []);
+  }
+  for (const e of edges) {
+    if (!nodeMap.has(e.from) || !nodeMap.has(e.to)) continue;
+    adj.get(e.from)!.push(e.to);
+    inDegree.set(e.to, (inDegree.get(e.to) || 0) + 1);
+  }
+
+  const layerOf = new Map<string, number>();
+  const queue: string[] = [];
+  for (const n of nodes) {
+    if ((inDegree.get(n.id) || 0) === 0) {
+      layerOf.set(n.id, 0);
+      queue.push(n.id);
+    }
+  }
+  if (queue.length === 0 && nodes.length > 0) {
+    layerOf.set(nodes[0].id, 0);
+    queue.push(nodes[0].id);
+  }
+
+  const visited = new Set<string>();
+  let head = 0;
+  while (head < queue.length) {
+    const curr = queue[head++];
+    visited.add(curr);
+    const currLayer = layerOf.get(curr) || 0;
+    for (const next of adj.get(curr) || []) {
+      const nextLayer = Math.max(layerOf.get(next) || 0, currLayer + 1);
+      layerOf.set(next, nextLayer);
+      const deg = (inDegree.get(next) || 1) - 1;
+      inDegree.set(next, deg);
+      if (deg <= 0 && !visited.has(next)) queue.push(next);
+    }
+  }
+
+  let maxLayer = 0;
+  for (const l of layerOf.values()) maxLayer = Math.max(maxLayer, l);
+  for (const n of nodes) {
+    if (!layerOf.has(n.id)) {
+      maxLayer += 1;
+      layerOf.set(n.id, maxLayer);
+    }
+  }
+
+  const layers = new Map<number, WorkflowNode[]>();
+  for (const n of nodes) {
+    const l = layerOf.get(n.id) || 0;
+    if (!layers.has(l)) layers.set(l, []);
+    layers.get(l)!.push(n);
+  }
+
+  const maxCols = Math.max(1, ...Array.from(layers.values()).map((arr) => arr.length));
+  const totalW = PAD * 2 + maxCols * NODE_W + (maxCols - 1) * GAP_X;
+  const sortedKeys = Array.from(layers.keys()).sort((a, b) => a - b);
+  const totalH =
+    PAD * 2 + sortedKeys.length * NODE_H + Math.max(0, sortedKeys.length - 1) * GAP_Y;
+
+  const positions = new Map<string, { x: number; y: number }>();
+  sortedKeys.forEach((layerKey, rowIdx) => {
+    const rowNodes = layers.get(layerKey)!;
+    const rowW = rowNodes.length * NODE_W + (rowNodes.length - 1) * GAP_X;
+    const startX = (totalW - rowW) / 2;
+    const y = PAD + rowIdx * (NODE_H + GAP_Y);
+    rowNodes.forEach((n, colIdx) => {
+      positions.set(n.id, { x: startX + colIdx * (NODE_W + GAP_X), y });
+    });
+  });
+
+  return { positions, totalW, totalH };
+}
+
+function fitToView(totalW: number, totalH: number, focusPos?: { x: number; y: number }) {
+  const wrap = document.getElementById('canvas-wrap');
+  if (!wrap) return;
+  const rect = wrap.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+
+  const sx = (rect.width - 36) / Math.max(totalW, 1);
+  const sy = (rect.height - 64) / Math.max(totalH, 1);
+  scale = Math.min(1.05, Math.max(0.55, Math.min(sx, sy)));
+
+  if (focusPos && totalH * scale > rect.height - 56) {
+    scale = Math.min(1, Math.max(0.82, sx));
+    panX = (rect.width - totalW * scale) / 2;
+    panY = rect.height / 2 - (focusPos.y + NODE_H / 2) * scale;
+  } else {
+    panX = (rect.width - totalW * scale) / 2;
+    panY = Math.max(16, (rect.height - 44 - totalH * scale) / 2);
+  }
+  applyTransform();
+}
+
+function focusNode(pos?: { x: number; y: number }) {
+  const wrap = document.getElementById('canvas-wrap');
+  if (!wrap || !pos) return;
+  const rect = wrap.getBoundingClientRect();
+  scale = Math.max(scale, 0.95);
+  panX = rect.width / 2 - (pos.x + NODE_W / 2) * scale;
+  panY = rect.height / 2 - (pos.y + NODE_H / 2) * scale;
+  applyTransform();
+}
+
+function applyTransform() {
+  const g = document.getElementById('graph-viewport');
+  if (g) g.setAttribute('transform', `translate(${panX}, ${panY}) scale(${scale})`);
+  const pctEl = document.getElementById('dock-pct');
+  if (pctEl) pctEl.textContent = `${Math.round(scale * 100)}%`;
+}
+
+function renderNodeStatusMeta(n: WorkflowNode): string {
+  const dur = formatDuration(n.startedAt, n.finishedAt);
+  if (n.status === 'done') {
+    return `<span class="node-status-meta done"><span class="check-circle">✓</span>${dur || '完成'}</span>`;
+  }
+  if (n.status === 'running') {
+    return `<span class="node-status-meta running"><span class="spinner"></span>${dur || '0.0s'}</span>`;
+  }
+  if (n.status === 'failed') {
+    return `<span class="node-status-meta failed"><span class="fail-circle">✕</span>出错</span>`;
+  }
+  if (n.status === 'skipped') {
+    return `<span class="node-status-meta skipped">已跳过</span>`;
+  }
+  return `<span class="node-status-meta pending">待执行</span>`;
+}
+
+function renderHistoryContent(activeRunId: string | null): string {
+  const q = historyQuery.trim().toLowerCase();
+  const filtered = (snapshot.runs || []).filter((r) => {
+    if (!q) return true;
+    const convName = (r.conversationTitle || '').toLowerCase();
+    const wfName = (r.title || '').toLowerCase();
+    return convName.includes(q) || wfName.includes(q);
+  });
+
+  const runningRuns = filtered.filter((r) => r.status === 'running');
+  const todayRuns = filtered.filter((r) => r.status !== 'running' && isToday(r.updatedAt));
+  const earlierRuns = filtered.filter((r) => r.status !== 'running' && !isToday(r.updatedAt));
+
+  const renderGroup = (label: string, items: RunSummary[]) => {
+    if (items.length === 0) return '';
+    return `
+      <div class="history-group-label">${label}</div>
+      ${items
+        .map((r) => {
+          const displayName = r.conversationTitle || r.title;
+          const subWf = r.conversationTitle && r.title && r.title !== r.conversationTitle ? r.title : '';
+          const isCurrentConv = boundConversationId && r.conversationId === boundConversationId;
+          const isSelected = r.id === activeRunId;
+          const iconInner =
+            r.status === 'running'
+              ? '<span class="pulse-dot"></span>'
+              : r.status === 'done'
+              ? '✓'
+              : r.status === 'failed'
+              ? '✕'
+              : '○';
+          const stepsMeta =
+            r.nodeCount > 0 ? `${r.doneCount}/${r.nodeCount} 步` : `${r.traceCount} 次工具`;
+          const dur = formatDuration(r.createdAt, r.status === 'running' ? null : r.updatedAt);
+          const rel = formatRelativeTime(r.updatedAt);
+          return `
+            <div class="history-item ${isSelected ? 'active' : ''}" data-history-id="${escapeHtml(r.id)}">
+              <span class="history-item-icon ${r.status}">${iconInner}</span>
+              <div class="history-item-body">
+                <div class="history-item-top">
+                  <span class="history-item-title" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</span>
+                  ${isCurrentConv ? '<span class="current-tag">当前会话</span>' : ''}
+                </div>
+                <div class="history-item-meta">${subWf ? `${escapeHtml(subWf.slice(0, 22))} · ` : ''}${stepsMeta}${dur ? ` · ${dur}` : ''} · ${rel}</div>
+              </div>
+              <button class="history-del-btn" data-del-id="${escapeHtml(r.id)}" title="删除记录">✕</button>
+            </div>
+          `;
+        })
+        .join('')}
+    `;
+  };
+
+  return `
+    <div class="history-search-wrap">
+      <input class="history-search" id="history-search-input" type="text" placeholder="搜索历史流程..." value="${escapeHtml(
+        historyQuery
+      )}" />
+    </div>
+    <div class="history-list">
+      ${
+        filtered.length === 0
+          ? '<div class="empty-state" style="padding:24px 12px;"><div class="empty-desc">暂无匹配的历史记录</div></div>'
+          : renderGroup('进行中', runningRuns) +
+            renderGroup('今天', todayRuns) +
+            renderGroup('更早', earlierRuns)
+      }
+    </div>
+    ${
+      snapshot.runs.length > 0
+        ? `<div class="history-footer"><button class="history-clear-btn" id="btn-clear-all-history">清空全部历史</button></div>`
+        : ''
+    }
+  `;
+}
+
+function hashPaletteIndex(key: string): number {
+  let h = 0;
+  for (let i = 0; i < key.length; i++) {
+    h = (h * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  return h % 6;
+}
+
+function getBubbleMonogram(name: string): string {
+  const clean = (name || '').trim().replace(/^https?:\/\/(www\.)?/, '');
+  if (!clean) return 'W';
+  // If starts with CJK character, return first 1 char (crisp & readable in 34px circle)
+  if (/[\u4e00-\u9fa5]/.test(clean[0])) return clean[0];
+  // Otherwise return up to 2 uppercase letters/initials
+  const words = clean.split(/[\s\-_/.]+/).filter(Boolean);
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  return clean.slice(0, 2).toUpperCase();
+}
+
+function renderSessionOrb(activeRunId: string | null): string {
+  // Deduplicate by conversationId so each session is one individual bubble (running sessions first)
+  const seenConv = new Set<string>();
+  const uniqueSessions: RunSummary[] = [];
+  for (const r of snapshot.runs || []) {
+    const key = r.conversationId || r.id;
+    if (seenConv.has(key)) continue;
+    seenConv.add(key);
+    uniqueSessions.push(r);
+  }
+  const runningList = uniqueSessions.filter((r) => r.status === 'running');
+  const recentList = uniqueSessions.filter((r) => r.status !== 'running');
+  const bubbles = [...runningList, ...recentList].slice(0, 6);
+  if (bubbles.length === 0) return '';
+
+  const bubblesHtml = bubbles
+    .map((r) => {
+      const name = r.conversationTitle || r.title;
+      const mono = getBubbleMonogram(name);
+      const isSelected = r.id === activeRunId;
+      const stepHint =
+        r.status === 'running' && r.currentStepTitle
+          ? `执行中: ${r.currentStepTitle}`
+          : r.nodeCount > 0
+          ? `${r.doneCount}/${r.nodeCount} 步 · ${STATUS_LABELS[r.status] || r.status}`
+          : `${r.traceCount} 次动作 · ${STATUS_LABELS[r.status] || r.status}`;
+      const paletteIdx = hashPaletteIndex(r.conversationId || r.id);
+      return `
+        <button class="session-bubble palette-${paletteIdx} ${r.status} ${isSelected ? 'selected' : ''}"
+                data-orb-run-id="${escapeHtml(r.id)}"
+                data-orb-conv-id="${escapeHtml(r.conversationId || '')}">
+          <span>${escapeHtml(mono)}</span>
+          <span class="bubble-dot ${r.status}"></span>
+          <div class="bubble-tip">
+            <div class="bubble-tip-title">${escapeHtml(name)}</div>
+            <div class="bubble-tip-sub">${escapeHtml(stepHint)}</div>
+          </div>
+        </button>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="orb-dock dock-${orbDock}" id="session-orb">
+      <div class="orb-handle" id="orb-handle" title="按住拖到画布四边吸附">⋮⋮</div>
+      ${bubblesHtml}
+    </div>
+  `;
+}
+
+function positionOrb() {
+  const el = document.getElementById('session-orb');
+  const ws = document.getElementById('workspace');
+  if (!el || !ws) return;
+  const rect = ws.getBoundingClientRect();
+  const elRect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  const w = elRect.width || 46;
+  const h = elRect.height || 46;
+  const margin = 12;
+  const maxX = Math.max(margin, rect.width - w - margin);
+  const maxY = Math.max(margin, rect.height - h - margin);
+
+  let left = maxX;
+  let top = Math.min(maxY, Math.max(margin, rect.height * orbRatio - h / 2));
+
+  if (orbDock === 'right') {
+    left = maxX;
+    top = Math.min(maxY, Math.max(margin, rect.height * orbRatio - h / 2));
+  } else if (orbDock === 'left') {
+    left = margin;
+    top = Math.min(maxY, Math.max(margin, rect.height * orbRatio - h / 2));
+  } else if (orbDock === 'top') {
+    top = margin;
+    left = Math.min(maxX, Math.max(margin, rect.width * orbRatio - w / 2));
+  } else {
+    top = maxY;
+    left = Math.min(maxX, Math.max(margin, rect.width * orbRatio - w / 2));
+  }
+  orbPosX = left;
+  orbPosY = top;
+  el.style.left = `${left}px`;
+  el.style.top = `${top}px`;
+}
+
+function render() {
+  const root = document.getElementById('app');
+  if (!root) return;
+
+  const isGlobalWide = window.innerWidth >= 860;
+  const run = snapshot.activeRun;
+  const { nodes, edges, isAutoTraceGraph } = getEffectiveGraph(run);
+  const doneCount = nodes.filter((n) => n.status === 'done' || n.status === 'skipped').length;
+  const totalCount = nodes.length;
+  const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+  const runStatus = run?.status || 'idle';
+  const totalElapsed = run
+    ? formatDuration(run.createdAt, runStatus === 'running' ? null : run.updatedAt)
+    : '';
+
+  const bgRunning = (snapshot.runs || []).find(
+    (r) => r.id !== run?.id && r.status === 'running'
+  );
+
+  const selectedNode = nodes.find((n) => n.id === selectedNodeId) || null;
+  const nodeActionsMap = isAutoTraceGraph ? new Map<string, TraceItem[]>() : getNodeActions(run, nodes);
+
+  // Auto-expand the currently running node's child actions unless user explicitly collapsed it
+  let activeExpandedId = expandedNodeId;
+  if (!activeExpandedId && !userCollapsedExpanded) {
+    const runningWithActions = nodes.find(
+      (n) => n.status === 'running' && (nodeActionsMap.get(n.id)?.length || 0) > 0
+    );
+    if (runningWithActions) activeExpandedId = runningWithActions.id;
+  }
+  if (activeExpandedId && (nodeActionsMap.get(activeExpandedId)?.length || 0) === 0) {
+    activeExpandedId = null;
+  }
+
+  let mainContent = '';
+  if (!run || (nodes.length === 0 && (run.traces || []).length === 0)) {
+    mainContent = `
+      <div class="empty-state">
+        <div class="sem-icon sem-violet" style="width:44px;height:44px;border-radius:13px;">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3z"/></svg>
+        </div>
+        <div class="empty-title">等待工作流开始执行</div>
+        <div class="empty-desc">在对话中发起任何 Skill 或多步骤任务时，这里会实时渲染彩色节点流程图并自动归档历史。</div>
+      </div>
+    `;
+  } else if (viewMode === 'mini') {
+    mainContent = `
+      <div class="mini-view" id="mini-view">
+        ${nodes
+          .map((n) => {
+            const sem = getSemanticIcon(n);
+            const actions = nodeActionsMap.get(n.id) || [];
+            const isExp = activeExpandedId === n.id;
+            const latestAction = actions[actions.length - 1];
+            const subText = n.error
+              ? `错误: ${n.error}`
+              : n.summary ||
+                (latestAction ? `${getTraceVerbAndKind(latestAction).verb}: ${latestAction.label || latestAction.tool}` : '') ||
+                n.description ||
+                '';
+            const childrenHtml =
+              isExp && actions.length > 0
+                ? `<div class="mini-children">
+                    ${actions
+                      .slice(-8)
+                      .map((a) => {
+                        const vk = getTraceVerbAndKind(a);
+                        const dur = formatDuration(a.startedAt, a.finishedAt);
+                        return `
+                          <div class="mini-child-row ${a.filePath ? 'clickable' : ''}" data-file-path="${escapeHtml(a.filePath || '')}" title="${escapeHtml(a.label || a.tool)}">
+                            <span class="child-verb ${vk.kind}">${escapeHtml(vk.verb)}</span>
+                            <span class="child-label">${escapeHtml(a.label || a.tool)}</span>
+                            <span class="child-dur">${a.status === 'running' ? '◌' : dur}</span>
+                          </div>
+                        `;
+                      })
+                      .join('')}
+                  </div>`
+                : '';
+            return `
+              <div class="mini-card status-${n.status} ${selectedNodeId === n.id ? 'selected' : ''}" data-node-id="${escapeHtml(n.id)}">
+                <span class="sem-icon sm ${sem.cls}">${sem.svg}</span>
+                <div class="mini-card-body">
+                  <div class="mini-card-title" title="${escapeHtml(n.title)}">${escapeHtml(n.title)}</div>
+                  ${subText ? `<div class="mini-card-sub" title="${escapeHtml(subText)}">${escapeHtml(subText)}</div>` : ''}
+                </div>
+                ${
+                  actions.length > 0
+                    ? `<button class="action-count-chip ${isExp ? 'expanded' : ''}" data-expand-node="${escapeHtml(n.id)}">${actions.length}项${isExp ? '▾' : '▸'}</button>`
+                    : ''
+                }
+                ${renderNodeStatusMeta(n)}
+              </div>
+              ${childrenHtml}
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  } else if (viewMode === 'trace') {
+    const traces = [...(run.traces || [])].reverse();
+    mainContent = `
+      <div class="trace-view">
+        ${
+          traces.length === 0
+            ? '<div class="empty-state"><div class="empty-desc">本轮暂无底层工具调用日志</div></div>'
+            : traces
+                .map(
+                  (t) => `
+                  <div class="trace-item ${t.status}">
+                    ${
+                      t.status === 'running'
+                        ? '<span class="spinner"></span>'
+                        : t.status === 'done'
+                        ? '<span class="check-circle">✓</span>'
+                        : '<span class="fail-circle">✕</span>'
+                    }
+                    <span class="trace-tool">${escapeHtml(t.tool)}</span>
+                    <span class="trace-label">${escapeHtml(t.label || '')}</span>
+                    <span class="trace-time">${formatDuration(t.startedAt, t.finishedAt)}</span>
+                  </div>`
+                )
+                .join('')
+        }
+      </div>
+    `;
+  } else {
+    const layout = computeLayout(nodes, edges);
+    const { positions } = layout;
+    let { totalW, totalH } = layout;
+    const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+    const hasOut = new Set(edges.map((e) => e.from));
+    const hasIn = new Set(edges.map((e) => e.to));
+
+    // Render child action extension branch to the right of the expanded node
+    let childBranchSvg = '';
+    if (activeExpandedId && positions.has(activeExpandedId)) {
+      const parentPos = positions.get(activeExpandedId)!;
+      const rawActions = nodeActionsMap.get(activeExpandedId) || [];
+      const shownActions = rawActions.slice(-8);
+      const childW = 216;
+      const childH = 34;
+      const childGap = 8;
+      const branchGapX = 48;
+      const startX = parentPos.x + NODE_W + branchGapX;
+      const blockH = shownActions.length * childH + Math.max(0, shownActions.length - 1) * childGap;
+      const startY = Math.max(16, parentPos.y + NODE_H / 2 - blockH / 2);
+
+      totalW = Math.max(totalW, startX + childW + PAD);
+      totalH = Math.max(totalH, startY + blockH + PAD);
+
+      const px = parentPos.x + NODE_W;
+      const py = parentPos.y + NODE_H / 2;
+
+      childBranchSvg += `<circle class="port-dot active" cx="${px}" cy="${py}" r="4.2" />`;
+
+      shownActions.forEach((a, idx) => {
+        const cy = startY + idx * (childH + childGap);
+        const targetY = cy + childH / 2;
+        const midX = px + branchGapX * 0.55;
+        const pathD = `M ${px} ${py} C ${midX} ${py}, ${midX} ${targetY}, ${startX} ${targetY}`;
+        const vk = getTraceVerbAndKind(a);
+        const dur = formatDuration(a.startedAt, a.finishedAt);
+        const statusDot =
+          a.status === 'running'
+            ? '<span class="spinner" style="width:10px;height:10px;"></span>'
+            : a.status === 'done'
+            ? '<span class="check-circle" style="width:13px;height:13px;font-size:8px;">✓</span>'
+            : '<span class="fail-circle" style="width:13px;height:13px;font-size:8px;">✕</span>';
+
+        childBranchSvg += `
+          <path class="child-edge ${a.status}" d="${pathD}" />
+          <foreignObject x="${startX}" y="${cy}" width="${childW}" height="${childH}">
+            <div xmlns="http://www.w3.org/1999/xhtml"
+                 class="child-card ${a.status} ${a.filePath ? 'clickable' : ''}"
+                 data-file-path="${escapeHtml(a.filePath || '')}"
+                 title="${escapeHtml((a.filePath ? '点击打开文件: ' : '') + (a.label || a.tool))}">
+              <span class="child-verb ${vk.kind}">${escapeHtml(vk.verb)}</span>
+              <span class="child-label">${escapeHtml(a.label || a.tool)}</span>
+              <span class="child-dur">${dur}</span>
+              ${statusDot}
+            </div>
+          </foreignObject>
+        `;
+      });
+    }
+    lastLayout = { positions, totalW, totalH };
+
+    const edgeSvg = edges
+      .map((e) => {
+        const p1 = positions.get(e.from);
+        const p2 = positions.get(e.to);
+        if (!p1 || !p2) return '';
+        const x1 = p1.x + NODE_W / 2;
+        const y1 = p1.y + NODE_H;
+        const x2 = p2.x + NODE_W / 2;
+        const y2 = p2.y;
+        const dy = Math.max(26, (y2 - y1) * 0.52);
+        const d = `M ${x1} ${y1} C ${x1} ${y1 + dy}, ${x2} ${y2 - dy}, ${x2} ${y2}`;
+
+        const fromNode = nodeMap.get(e.from);
+        const toNode = nodeMap.get(e.to);
+        let cls = 'edge-path';
+        if (toNode?.status === 'running') cls += ' active';
+        else if (toNode?.status === 'failed') cls += ' failed';
+        else if (fromNode?.status === 'done' && (toNode?.status === 'done' || toNode?.status === 'skipped')) {
+          cls += ' done';
+        }
+
+        let labelSvg = '';
+        if (e.label) {
+          const mx = (x1 + x2) / 2;
+          const my = (y1 + y2) / 2;
+          const lw = Math.max(38, e.label.length * 10 + 14);
+          labelSvg = `
+            <rect class="edge-label-bg" x="${mx - lw / 2}" y="${my - 9}" width="${lw}" height="18" rx="9" />
+            <text class="edge-label-text" x="${mx}" y="${my}">${escapeHtml(e.label)}</text>
+          `;
+        }
+        return `<path class="${cls}" d="${d}" />${labelSvg}`;
+      })
+      .join('');
+
+    const nodeSvg = nodes
+      .map((n) => {
+        const pos = positions.get(n.id);
+        if (!pos) return '';
+        const sem = getSemanticIcon(n);
+        const actions = nodeActionsMap.get(n.id) || [];
+        const isExp = activeExpandedId === n.id;
+        const latestAction = actions[actions.length - 1];
+        const subText = n.error
+          ? n.error
+          : n.summary ||
+            (latestAction ? `${getTraceVerbAndKind(latestAction).verb}: ${latestAction.label || latestAction.tool}` : '') ||
+            n.description ||
+            '';
+        const topPort = hasIn.has(n.id)
+          ? `<circle class="port-dot ${n.status === 'running' ? 'active' : ''}" cx="${pos.x + NODE_W / 2}" cy="${pos.y}" r="4.2" />`
+          : '';
+        const botPort = hasOut.has(n.id)
+          ? `<circle class="port-dot ${n.status === 'done' ? 'active' : ''}" cx="${pos.x + NODE_W / 2}" cy="${pos.y + NODE_H}" r="4.2" />`
+          : '';
+
+        return `
+          <foreignObject x="${pos.x}" y="${pos.y}" width="${NODE_W}" height="${NODE_H}">
+            <div xmlns="http://www.w3.org/1999/xhtml"
+                 class="node-card status-${n.status} ${selectedNodeId === n.id ? 'selected' : ''}"
+                 data-node-id="${escapeHtml(n.id)}">
+              <div class="node-head">
+                <span class="sem-icon ${sem.cls}">${sem.svg}</span>
+                <span class="node-title" title="${escapeHtml(n.title)}">${escapeHtml(n.title)}</span>
+                ${renderNodeStatusMeta(n)}
+              </div>
+              ${
+                subText || actions.length > 0
+                  ? `<div class="node-footer-row">
+                      ${
+                        subText
+                          ? `<div class="node-sub-box ${n.error ? 'error' : ''}" title="${escapeHtml(subText)}">${escapeHtml(subText)}</div>`
+                          : '<div style="flex:1;"></div>'
+                      }
+                      ${
+                        actions.length > 0
+                          ? `<button class="action-count-chip ${isExp ? 'expanded' : ''}" data-expand-node="${escapeHtml(n.id)}" title="展开/收起具体执行的子操作">${actions.length}项${isExp ? '▾' : '▸'}</button>`
+                          : ''
+                      }
+                    </div>`
+                  : ''
+              }
+            </div>
+          </foreignObject>
+          ${topPort}${botPort}
+        `;
+      })
+      .join('');
+
+    mainContent = `
+      <div class="canvas-wrap" id="canvas-wrap">
+        <svg class="canvas-svg" id="canvas-svg">
+          <defs>
+            <linearGradient id="activeEdgeGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#3b82f6" />
+              <stop offset="100%" stop-color="#8b5cf6" />
+            </linearGradient>
+          </defs>
+          <g id="graph-viewport" transform="translate(${panX}, ${panY}) scale(${scale})">
+            ${edgeSvg}
+            ${nodeSvg}
+            ${childBranchSvg}
+          </g>
+        </svg>
+        <div class="floating-dock">
+          <button class="dock-btn" id="btn-zoom-out" title="缩小">−</button>
+          <span class="dock-pct" id="dock-pct">${Math.round(scale * 100)}%</span>
+          <button class="dock-btn" id="btn-zoom-in" title="放大">+</button>
+          <span class="dock-sep"></span>
+          <button class="dock-btn" id="btn-focus-running" title="定位到当前步骤">◎ 定位当前</button>
+          <button class="dock-btn" id="btn-fit" title="全图适配居中">⛶ 适配</button>
+        </div>
+      </div>
+    `;
+
+    // Keep graphKey independent of activeExpandedId so expanding/collapsing child actions NEVER shifts main nodes!
+    const graphKey = `${run.id}:${nodes.length}:${isAutoTraceGraph}`;
+    const runningNode = nodes.find((n) => n.status === 'running');
+    const focusPos = runningNode ? positions.get(runningNode.id) : undefined;
+    if (graphKey !== lastGraphKey) {
+      lastGraphKey = graphKey;
+      hasUserPanned = false;
+      requestAnimationFrame(() => fitToView(layout.totalW, layout.totalH, focusPos));
+    }
+  }
+
+  let inspectorHtml = '';
+  if (selectedNode) {
+    const sem = getSemanticIcon(selectedNode);
+    const dur = formatDuration(selectedNode.startedAt, selectedNode.finishedAt);
+    const sub = selectedNode.error || selectedNode.summary || selectedNode.description || STATUS_LABELS[selectedNode.status] || '';
+    inspectorHtml = `
+      <div class="inspector">
+        <div class="inspector-left">
+          <span class="sem-icon ${sem.cls}">${sem.svg}</span>
+          <div class="inspector-info">
+            <div class="inspector-title">${escapeHtml(selectedNode.title)}${dur ? ` · ${dur}` : ''}</div>
+            <div class="inspector-sub ${selectedNode.error ? 'error' : ''}" title="${escapeHtml(sub)}">${escapeHtml(sub)}</div>
+          </div>
+        </div>
+        <div class="inspector-actions">
+          ${
+            canSendMessage
+              ? `<button class="btn primary" id="btn-rerun-step">↻ 重跑此步</button>
+                 <button class="btn" id="btn-explain-step">问 Agent</button>`
+              : ''
+          }
+          ${
+            canUpdateContext
+              ? `<button class="btn" id="btn-attach-ctx">引用到对话</button>`
+              : ''
+          }
+          <button class="btn-close" id="btn-close-inspector" title="关闭">✕</button>
+        </div>
+      </div>
+    `;
+  }
+
+  const clockSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`;
+  const chevronSvg = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+
+  const displayTitle = run?.conversationTitle || run?.title || 'Workflow Live';
+
+  root.innerHTML = `
+    <div class="app-root">
+      ${
+        isGlobalWide
+          ? `<aside class="history-sidebar">${renderHistoryContent(run?.id ?? null)}</aside>`
+          : ''
+      }
+      <div class="main-col">
+        <div class="header">
+          <div class="header-top">
+            <div class="title-cluster">
+              <button class="history-trigger ${historyOpen ? 'open' : ''}" id="btn-history-trigger" title="点击查看与切换历史记录">
+                ${clockSvg}
+                <span class="history-trigger-text">${escapeHtml(displayTitle)}</span>
+                ${!isGlobalWide ? chevronSvg : ''}
+              </button>
+              <span class="status-badge ${runStatus}">
+                ${runStatus === 'running' ? '<span class="pulse-dot"></span>' : ''}
+                ${STATUS_LABELS[runStatus] || runStatus}
+              </span>
+            </div>
+            <div class="header-actions">
+              <div class="seg-control">
+                <button class="seg-btn ${viewMode === 'graph' ? 'active' : ''}" id="tab-graph">画布</button>
+                <button class="seg-btn ${viewMode === 'mini' ? 'active' : ''}" id="tab-mini">精简</button>
+                <button class="seg-btn ${viewMode === 'trace' ? 'active' : ''}" id="tab-trace">日志${
+                  run?.traces?.length ? `<span class="seg-count">${run.traces.length}</span>` : ''
+                }</button>
+              </div>
+              <div class="more-wrap">
+                <button class="circle-btn" id="btn-more-menu" title="更多操作">⋯</button>
+                ${
+                  moreMenuOpen
+                    ? `
+                    <div class="more-menu">
+                      ${run ? '<button class="menu-item" id="menu-del-current">删除当前记录</button>' : ''}
+                      <button class="menu-item danger" id="menu-clear-all">清空全部历史</button>
+                    </div>`
+                    : ''
+                }
+              </div>
+            </div>
+          </div>
+          ${
+            run && totalCount > 0
+              ? `
+              <div class="sub-bar">
+                <div class="progress-track">
+                  <div class="progress-fill ${runStatus}" style="width: ${pct}%"></div>
+                </div>
+                <div class="sub-meta-row">
+                  <span class="progress-stats">${doneCount}/${totalCount} 步 · ${pct}%${
+                    totalElapsed ? ` · ${totalElapsed}` : ''
+                  }${
+                    run.conversationTitle && run.title && run.title !== run.conversationTitle
+                      ? ` · ${escapeHtml(run.title.slice(0, 26))}`
+                      : ''
+                  }</span>
+                </div>
+              </div>`
+              : ''
+          }
+        </div>
+        ${
+          replayRunId
+            ? `
+            <div class="replay-banner">
+              <span>🕒 正在回放历史记录</span>
+              <button class="replay-back-btn" id="btn-back-current">返回当前会话</button>
+            </div>`
+            : ''
+        }
+        ${
+          !isGlobalWide && historyOpen
+            ? `<div class="history-popover" id="history-popover">${renderHistoryContent(run?.id ?? null)}</div>`
+            : ''
+        }
+        <div class="workspace" id="workspace">
+          ${mainContent}
+          ${renderSessionOrb(run?.id ?? null)}
+          ${inspectorHtml}
+        </div>
+      </div>
+    </div>
+  `;
+
+  requestAnimationFrame(() => positionOrb());
+  bindEvents(nodes);
+}
+
+function bindEvents(nodes: WorkflowNode[]) {
+  document.getElementById('tab-graph')?.addEventListener('click', () => {
+    viewMode = 'graph';
+    userPickedView = true;
+    render();
+  });
+  document.getElementById('tab-mini')?.addEventListener('click', () => {
+    viewMode = 'mini';
+    userPickedView = true;
+    render();
+  });
+  document.getElementById('tab-trace')?.addEventListener('click', () => {
+    viewMode = 'trace';
+    userPickedView = true;
+    render();
+  });
+
+  document.getElementById('btn-history-trigger')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (window.innerWidth >= 860) return;
+    historyOpen = !historyOpen;
+    moreMenuOpen = false;
+    render();
+    if (historyOpen) {
+      (document.getElementById('history-search-input') as HTMLInputElement | null)?.focus();
+    }
+  });
+
+  document.getElementById('btn-more-menu')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    moreMenuOpen = !moreMenuOpen;
+    historyOpen = false;
+    render();
+  });
+
+  document.getElementById('menu-del-current')?.addEventListener('click', async () => {
+    moreMenuOpen = false;
+    const id = snapshot.activeRun?.id;
+    if (!id) return;
+    if (replayRunId === id) replayRunId = null;
+    await app.callServerTool({ name: 'flow_clear', arguments: { runId: id } });
+    await pollState();
+  });
+
+  document.getElementById('menu-clear-all')?.addEventListener('click', async () => {
+    moreMenuOpen = false;
+    replayRunId = null;
+    selectedNodeId = null;
+    await app.callServerTool({ name: 'flow_clear', arguments: {} });
+    await pollState();
+  });
+
+  document.getElementById('btn-clear-all-history')?.addEventListener('click', async (e) => {
+    e.stopPropagation();
+    historyOpen = false;
+    replayRunId = null;
+    selectedNodeId = null;
+    await app.callServerTool({ name: 'flow_clear', arguments: {} });
+    await pollState();
+  });
+
+  document.getElementById('btn-back-current')?.addEventListener('click', () => {
+    replayRunId = null;
+    selectedNodeId = null;
+    hasUserPanned = false;
+    pollState();
+  });
+
+  document.getElementById('btn-switch-bg')?.addEventListener('click', (e) => {
+    const id = (e.currentTarget as HTMLElement).dataset.runId;
+    if (id) {
+      replayRunId = id;
+      selectedNodeId = null;
+      hasUserPanned = false;
+      pollState();
+    }
+  });
+
+  // History search & selection
+  const searchInput = document.getElementById('history-search-input') as HTMLInputElement | null;
+  if (searchInput) {
+    searchInput.addEventListener('click', (e) => e.stopPropagation());
+    searchInput.addEventListener('input', (e) => {
+      historyQuery = (e.target as HTMLInputElement).value;
+      const pos = (e.target as HTMLInputElement).selectionStart;
+      render();
+      const nextInput = document.getElementById('history-search-input') as HTMLInputElement | null;
+      if (nextInput) {
+        nextInput.focus();
+        if (pos !== null) nextInput.setSelectionRange(pos, pos);
+      }
+    });
+  }
+
+  document.querySelectorAll('.history-item').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      if ((ev.target as HTMLElement).closest('.history-del-btn')) return;
+      ev.stopPropagation();
+      const id = (el as HTMLElement).dataset.historyId || null;
+      if (!id) return;
+      const target = snapshot.runs.find((r) => r.id === id);
+      const latestOfBound = snapshot.runs.find((r) => r.conversationId === boundConversationId);
+      if (target && latestOfBound && target.id === latestOfBound.id) {
+        replayRunId = null;
+      } else {
+        replayRunId = id;
+      }
+      historyOpen = false;
+      selectedNodeId = null;
+      hasUserPanned = false;
+      pollState();
+    });
+  });
+
+  document.querySelectorAll('.history-del-btn').forEach((btn) => {
+    btn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      const id = (btn as HTMLElement).dataset.delId;
+      if (!id) return;
+      if (replayRunId === id) replayRunId = null;
+      await app.callServerTool({ name: 'flow_clear', arguments: { runId: id } });
+      await pollState();
+    });
+  });
+
+  // Expand/collapse child action branch on node chip click
+  document.querySelectorAll('.action-count-chip').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const id = (btn as HTMLElement).dataset.expandNode || null;
+      if (!id) return;
+      if (expandedNodeId === id) {
+        expandedNodeId = null;
+        userCollapsedExpanded = true;
+      } else {
+        expandedNodeId = id;
+        userCollapsedExpanded = false;
+      }
+      render();
+    });
+  });
+
+  // Clicking a child action card with a filePath opens the file in Antigravity aux pane
+  document.querySelectorAll('.child-card.clickable, .mini-child-row.clickable').forEach((el) => {
+    el.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      const filePath = (el as HTMLElement).dataset.filePath;
+      if (!filePath) return;
+      try {
+        await (app as any).request(
+          {
+            method: 'com.google.antigravity/toggle-aux-pane',
+            params: { tabType: 'fileView', uri: `file://${filePath}` },
+          },
+          { parse: (x: any) => x }
+        );
+      } catch {
+        // Ignore if host surface doesn't support toggle-aux-pane
+      }
+    });
+  });
+
+  // Node clicks
+  document.querySelectorAll('.node-card, .mini-card').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      if ((ev.target as HTMLElement).closest('.action-count-chip')) return;
+      ev.stopPropagation();
+      const id = (el as HTMLElement).dataset.nodeId || null;
+      selectedNodeId = selectedNodeId === id ? null : id;
+      if (selectedNodeId) {
+        expandedNodeId = selectedNodeId;
+        userCollapsedExpanded = false;
+      }
+      render();
+    });
+  });
+
+  document.getElementById('btn-close-inspector')?.addEventListener('click', () => {
+    selectedNodeId = null;
+    render();
+  });
+
+  // Inspector actions
+  const selectedNode = nodes.find((n) => n.id === selectedNodeId);
+  if (selectedNode) {
+    document.getElementById('btn-rerun-step')?.addEventListener('click', async () => {
+      if (!canSendMessage) return;
+      await app.sendMessage({
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `请重新执行步骤「${selectedNode.title}」(nodeId: ${selectedNode.id})，并在完成后更新流程图状态。`,
+          },
+        ],
+      });
+    });
+    document.getElementById('btn-explain-step')?.addEventListener('click', async () => {
+      if (!canSendMessage) return;
+      await app.sendMessage({
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `请简要说明步骤「${selectedNode.title}」的当前进度、产出或报错原因。`,
+          },
+        ],
+      });
+    });
+    document.getElementById('btn-attach-ctx')?.addEventListener('click', async () => {
+      if (!canUpdateContext) return;
+      await app.updateModelContext({
+        content: [
+          {
+            type: 'text',
+            text: `Selected workflow node: ${selectedNode.title} (id=${selectedNode.id}, status=${selectedNode.status})${
+              selectedNode.summary ? `\nSummary: ${selectedNode.summary}` : ''
+            }${selectedNode.error ? `\nError: ${selectedNode.error}` : ''}`,
+            _meta: {
+              'com.google.antigravity/ui': {
+                label: `步骤: ${selectedNode.title}`,
+              },
+            },
+          } as any,
+        ],
+      });
+    });
+  }
+
+  // Isolate wheel & pointer events on floating overlays so scrolling them NEVER pans or zooms the canvas
+  document
+    .querySelectorAll('.history-popover, .history-sidebar, .orb-dock, .more-menu, .inspector, .floating-dock')
+    .forEach((el) => {
+      el.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true });
+      el.addEventListener('mousedown', (e) => e.stopPropagation());
+    });
+
+  // Pan & Zoom
+  const wrap = document.getElementById('canvas-wrap');
+  if (wrap) {
+    wrap.addEventListener('mousedown', (e) => {
+      if ((e.target as HTMLElement).closest('.node-card, .child-card, .floating-dock, .orb-dock')) return;
+      isDragging = true;
+      hasUserPanned = true;
+      dragStartX = e.clientX - panX;
+      dragStartY = e.clientY - panY;
+    });
+    window.onmousemove = (e) => {
+      if (!isDragging) return;
+      panX = e.clientX - dragStartX;
+      panY = e.clientY - dragStartY;
+      applyTransform();
+    };
+    window.onmouseup = () => {
+      isDragging = false;
+    };
+    wrap.addEventListener(
+      'wheel',
+      (e) => {
+        if ((e.target as HTMLElement).closest('.history-popover, .orb-dock, .more-menu, .inspector')) return;
+        e.preventDefault();
+        hasUserPanned = true;
+        const factor = e.deltaY < 0 ? 1.1 : 0.9;
+        scale = Math.min(2, Math.max(0.35, scale * factor));
+        applyTransform();
+      },
+      { passive: false }
+    );
+  }
+
+  document.getElementById('btn-zoom-in')?.addEventListener('click', () => {
+    hasUserPanned = true;
+    scale = Math.min(2, scale * 1.15);
+    applyTransform();
+  });
+  document.getElementById('btn-zoom-out')?.addEventListener('click', () => {
+    hasUserPanned = true;
+    scale = Math.max(0.35, scale / 1.15);
+    applyTransform();
+  });
+  document.getElementById('btn-fit')?.addEventListener('click', () => {
+    hasUserPanned = false;
+    fitToView(lastLayout.totalW, lastLayout.totalH);
+  });
+  document.getElementById('btn-focus-running')?.addEventListener('click', () => {
+    hasUserPanned = true;
+    const running = nodes.find((n) => n.status === 'running') || nodes[nodes.length - 1];
+    if (running) focusNode(lastLayout.positions.get(running.id));
+  });
+
+  // 4-edge magnetic draggable session bubble dock events
+  const orbEl = document.getElementById('session-orb');
+  const orbHandle = document.getElementById('orb-handle');
+  const wsEl = document.getElementById('workspace');
+  if (orbEl && orbHandle && wsEl) {
+    orbHandle.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      orbDragging = true;
+      orbMoved = false;
+      orbStartClientX = e.clientX;
+      orbStartClientY = e.clientY;
+      orbStartLeft = orbPosX;
+      orbStartTop = orbPosY;
+      orbEl.classList.remove('snapping');
+      orbHandle.setPointerCapture(e.pointerId);
+    });
+
+    orbHandle.addEventListener('pointermove', (e) => {
+      if (!orbDragging) return;
+      const dx = e.clientX - orbStartClientX;
+      const dy = e.clientY - orbStartClientY;
+      if (!orbMoved && Math.hypot(dx, dy) > 4) {
+        orbMoved = true;
+        orbEl.classList.add('dragging');
+      }
+      if (!orbMoved) return;
+      const rect = wsEl.getBoundingClientRect();
+      const elRect = orbEl.getBoundingClientRect();
+      const nx = Math.min(rect.width - elRect.width - 6, Math.max(6, orbStartLeft + dx));
+      const ny = Math.min(rect.height - elRect.height - 6, Math.max(6, orbStartTop + dy));
+      orbPosX = nx;
+      orbPosY = ny;
+      orbEl.style.left = `${nx}px`;
+      orbEl.style.top = `${ny}px`;
+    });
+
+    const finishDrag = () => {
+      if (!orbDragging) return;
+      orbDragging = false;
+      orbEl.classList.remove('dragging');
+      if (!orbMoved) return;
+      const rect = wsEl.getBoundingClientRect();
+      const elRect = orbEl.getBoundingClientRect();
+      const cx = orbPosX + elRect.width / 2;
+      const cy = orbPosY + elRect.height / 2;
+      const dLeft = cx;
+      const dRight = rect.width - cx;
+      const dTop = cy;
+      const dBottom = rect.height - cy;
+      const minD = Math.min(dLeft, dRight, dTop, dBottom);
+
+      if (minD === dRight) {
+        orbDock = 'right';
+        orbRatio = Math.min(0.88, Math.max(0.12, cy / Math.max(rect.height, 1)));
+      } else if (minD === dLeft) {
+        orbDock = 'left';
+        orbRatio = Math.min(0.88, Math.max(0.12, cy / Math.max(rect.height, 1)));
+      } else if (minD === dTop) {
+        orbDock = 'top';
+        orbRatio = Math.min(0.88, Math.max(0.12, cx / Math.max(rect.width, 1)));
+      } else {
+        orbDock = 'bottom';
+        orbRatio = Math.min(0.88, Math.max(0.12, cx / Math.max(rect.width, 1)));
+      }
+
+      orbEl.classList.remove('dock-left', 'dock-right', 'dock-top', 'dock-bottom');
+      orbEl.classList.add(`dock-${orbDock}`, 'snapping');
+      requestAnimationFrame(() => positionOrb());
+    };
+
+    orbHandle.addEventListener('pointerup', finishDrag);
+    orbHandle.addEventListener('pointercancel', finishDrag);
+  }
+
+  document.querySelectorAll('.session-bubble').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const runId = (el as HTMLElement).dataset.orbRunId || null;
+      const convId = (el as HTMLElement).dataset.orbConvId || null;
+      if (convId) {
+        boundConversationId = convId;
+        replayRunId = null;
+      } else if (runId) {
+        replayRunId = runId;
+      }
+      selectedNodeId = null;
+      hasUserPanned = false;
+      pollState();
+    });
+  });
+
+  // Close popovers on outside click
+  window.onclick = (e) => {
+    const t = e.target as HTMLElement;
+    let changed = false;
+    if (historyOpen && !t.closest('#history-popover, #btn-history-trigger')) {
+      historyOpen = false;
+      changed = true;
+    }
+    if (moreMenuOpen && !t.closest('.more-wrap')) {
+      moreMenuOpen = false;
+      changed = true;
+    }
+    if (orbOpen && !t.closest('#session-orb')) {
+      orbOpen = false;
+      changed = true;
+    }
+    if (changed) render();
+  };
+}
+
+function applySnapshot(data: any, bindFromTool = false) {
+  if (!data || typeof data !== 'object') return;
+  snapshot = {
+    activeRunId: data.activeRunId ?? null,
+    activeRun: data.activeRun ?? null,
+    boundConversationId: data.boundConversationId ?? null,
+    lastUserConversationId: data.lastUserConversationId ?? null,
+    runs: Array.isArray(data.runs) ? data.runs : [],
+    serverTime: data.serverTime,
+  };
+  if (bindFromTool && snapshot.boundConversationId) {
+    boundConversationId = snapshot.boundConversationId;
+    replayRunId = null;
+  } else if (!boundConversationId && snapshot.boundConversationId) {
+    boundConversationId = snapshot.boundConversationId;
+  }
+  if (!userPickedView) {
+    viewMode = window.innerWidth < 390 ? 'mini' : 'graph';
+  }
+  render();
+}
+
+let polling = false;
+async function pollState() {
+  if (polling) return;
+  polling = true;
+  try {
+    const args: Record<string, string> = {};
+    if (replayRunId) {
+      args.runId = replayRunId;
+    } else if (boundConversationId) {
+      args.conversationId = boundConversationId;
+    }
+    const res = await app.callServerTool({
+      name: 'flow_get_state',
+      arguments: args,
+    });
+    if (res?.structuredContent) {
+      applySnapshot(res.structuredContent, false);
+    }
+  } catch {
+    // Ignore transient polling errors
+  } finally {
+    polling = false;
+  }
+}
+
+function scheduleNextPoll() {
+  const isRunning =
+    snapshot.activeRun?.status === 'running' ||
+    (snapshot.runs || []).some((r) => r.status === 'running');
+  setTimeout(async () => {
+    await pollState();
+    scheduleNextPoll();
+  }, isRunning ? 1000 : 2800);
+}
+
+app.ontoolinput = () => {};
+
+app.ontoolresult = (result) => {
+  if (result?.structuredContent) {
+    applySnapshot(result.structuredContent, true);
+  }
+};
+
+app.onhostcontextchanged = (ctx) => {
+  if (ctx.theme) applyDocumentTheme(ctx.theme);
+  if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+};
+
+window.addEventListener('resize', () => {
+  positionOrb();
+  if (!userPickedView) {
+    const next = window.innerWidth < 390 ? 'mini' : 'graph';
+    if (next !== viewMode) {
+      viewMode = next;
+      render();
+    }
+  }
+});
+
+async function init() {
+  try {
+    await app.connect();
+    const ctx = app.getHostContext();
+    if (ctx?.theme) applyDocumentTheme(ctx.theme);
+    if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
+
+    const caps = app.getHostCapabilities();
+    canSendMessage = Boolean((caps as any)?.message);
+    canUpdateContext = Boolean((caps as any)?.updateModelContext);
+
+    render();
+    await pollState();
+    scheduleNextPoll();
+  } catch (err) {
+    const root = document.getElementById('app');
+    if (root) {
+      root.innerHTML = `<div class="empty-state"><div class="empty-title">Workflow Live 初始化失败</div><div class="empty-desc">${escapeHtml(
+        String(err)
+      )}</div></div>`;
+    }
+  }
+}
+
+init();

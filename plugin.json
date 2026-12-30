@@ -1,0 +1,18 @@
+{
+  "name": "workflow-live",
+  "displayName": "Workflow Live",
+  "version": "2.0.0",
+  "description": "Real-time visual workflow graph for Antigravity: watch every step of a Skill or multi-step task light up as it runs, inspect child tool branches, switch sessions with a 4-edge magnetic bubble dock, and replay history.",
+  "author": {
+    "name": "TideSparrow",
+    "url": "https://github.com/TideSparrow"
+  },
+  "homepage": "https://github.com/TideSparrow/workflow-live",
+  "repository": "https://github.com/TideSparrow/workflow-live",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Open the Workflow Live side pane so I can watch execution progress",
+    "Run a multi-step task and visualize every step live on the workflow graph",
+    "Show the live tool trace for the current conversation"
+  ]
+}
