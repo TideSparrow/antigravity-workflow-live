@@ -3,16 +3,145 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Antigravity Workflow Live — Promo Video</title>
+  <title>Antigravity Workflow Live — AI Software Factory, 3D Plush Bots &amp; DAG Visualizer</title>
+  <meta name="description" content="Open-source AI Software Factory Kanban &amp; real-time DAG workflow visualizer plugin for Google Antigravity. Inspired by Lauren Tan (@poteto)'s multi-bot Software Factory (pstack / poteto-mode) with 8 interactive 3D plush specialist bots, Proof-Before-Merge swimlanes, and 0-token SKILL.md flowcharts." />
+  <meta name="keywords" content="AI Software Factory, Software Factory Kanban, Lauren Tan poteto, pstack, poteto-mode, Google Antigravity plugin, MCP App, multi-agent dashboard, 3D plush bots, DAG workflow visualizer, AI 软件工厂, 土豆姐 软件工厂, Antigravity 插件" />
+  <link rel="canonical" href="https://tidesparrow.github.io/antigravity-workflow-live/" />
+
+  <!-- Open Graph / X (Twitter) Rich Card -->
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Antigravity Workflow Live — 3D Plush AI Software Factory &amp; DAG Visualizer" />
+  <meta property="og:description" content="Bring the viral multi-bot AI Software Factory (Queued → Building → Proving → Shipped) into Google Antigravity. 8 interactive 3D plush bots, live DAG tool branches &amp; 0-token Skill Flow Viewer." />
+  <meta property="og:url" content="https://tidesparrow.github.io/antigravity-workflow-live/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/TideSparrow/antigravity-workflow-live/main/assets/showcase/software-factory-live.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Antigravity Workflow Live — AI Software Factory &amp; 3D Plush Bot Kanban" />
+  <meta name="twitter:description" content="Watch 8 interactive 3D needle-felt specialist bots split, build, prove &amp; stamp [SHIPPED] across your Google Antigravity projects in real time. MIT open source." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/TideSparrow/antigravity-workflow-live/main/assets/showcase/software-factory-live.png" />
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "Antigravity Workflow Live",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "macOS, Linux, Windows",
+    "license": "https://opensource.org/licenses/MIT",
+    "url": "https://github.com/TideSparrow/antigravity-workflow-live",
+    "image": "https://raw.githubusercontent.com/TideSparrow/antigravity-workflow-live/main/assets/showcase/software-factory-live.png",
+    "description": "Local-first AI Software Factory Kanban board, interactive 3D plush specialist bots, live DAG workflow graph, and zero-token SKILL.md visualizer plugin for Google Antigravity."
+  }
+  </script>
+
   <style>
-    body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; background: #0f172a; color: #f8fafc; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 24px; }
-    video { width: min(1080px, 100%); border-radius: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.5); }
-    a { color: #93c5fd; text-decoration: none; font-size: 15px; }
-    a:hover { text-decoration: underline; }
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: radial-gradient(circle at 50% 0%, #1e293b 0%, #0b1120 62%);
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif;
+      line-height: 1.55;
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 44px 20px 72px; }
+    .hero { text-align: center; max-width: 840px; margin: 0 auto 32px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 6px 14px; border-radius: 999px;
+      background: rgba(99, 102, 241, 0.16); border: 1px solid rgba(129, 140, 248, 0.35);
+      color: #c7d2fe; font-size: 13px; font-weight: 600; margin-bottom: 16px;
+    }
+    h1 { font-size: clamp(28px, 4.5vw, 46px); line-height: 1.15; margin: 0 0 14px; letter-spacing: -0.02em; }
+    .sub { color: #cbd5e1; font-size: clamp(15px, 2vw, 18px); margin: 0 0 24px; }
+    .cta-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 22px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px;
+      padding: 11px 20px; border-radius: 11px; font-size: 15px; font-weight: 650;
+      text-decoration: none; transition: transform 0.14s ease, background 0.14s ease;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn-primary { background: #4f46e5; color: #fff; box-shadow: 0 10px 26px rgba(79, 70, 229, 0.38); }
+    .btn-primary:hover { background: #6366f1; }
+    .btn-ghost { background: rgba(255,255,255,0.07); color: #e2e8f0; border: 1px solid rgba(148,163,184,0.25); }
+    .install-box {
+      max-width: 680px; margin: 0 auto 32px;
+      background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 12px; padding: 12px 16px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px;
+      color: #a5f3fc; text-align: left; overflow-x: auto;
+    }
+    .media-card {
+      background: rgba(15, 23, 42, 0.7); border: 1px solid rgba(148, 163, 184, 0.2);
+      border-radius: 18px; padding: 12px; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.45);
+      margin-bottom: 36px;
+    }
+    video { width: 100%; display: block; border-radius: 12px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 20px; }
+    @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+    .shot {
+      background: rgba(15, 23, 42, 0.75); border: 1px solid rgba(148, 163, 184, 0.18);
+      border-radius: 15px; overflow: hidden;
+    }
+    .shot img { width: 100%; display: block; }
+    .shot-cap { padding: 12px 15px; font-size: 13.5px; color: #cbd5e1; }
+    .shot-cap strong { color: #fff; display: block; margin-bottom: 3px; font-size: 14.5px; }
+    footer { text-align: center; margin-top: 48px; color: #94a3b8; font-size: 13.5px; }
+    footer a { color: #a5b4fc; text-decoration: none; }
   </style>
 </head>
 <body>
-  <video src="media/antigravity-workflow-live-promo.mp4" controls autoplay muted playsinline></video>
-  <a href="https://github.com/TideSparrow/antigravity-workflow-live">View on GitHub — TideSparrow/antigravity-workflow-live</a>
+  <div class="wrap">
+    <header class="hero">
+      <div class="pill">🏭 Inspired by Lauren Tan (@poteto)'s Autonomous Software Factory · MIT Open Source</div>
+      <h1>Antigravity Workflow Live</h1>
+      <p class="sub">
+        Turn <strong>Google Antigravity</strong> into a tactile <strong>AI Software Factory</strong> — watch 8 interactive 3D needle-felt specialist bots split, build, prove, and stamp <code>[SHIPPED]</code> across your projects, inspect live DAG tool branches, and preview 260+ <code>SKILL.md</code> playbooks at 0 token cost.
+      </p>
+      <div class="cta-row">
+        <a class="btn btn-primary" href="https://github.com/TideSparrow/antigravity-workflow-live">⭐ Star on GitHub</a>
+        <a class="btn btn-ghost" href="https://github.com/TideSparrow/antigravity-workflow-live/blob/main/README_ZH.md">📖 中文文档 (软件工厂指南)</a>
+      </div>
+      <div class="install-box">git clone https://github.com/TideSparrow/antigravity-workflow-live.git &amp;&amp; cd antigravity-workflow-live &amp;&amp; ./install.sh</div>
+    </header>
+
+    <section class="media-card">
+      <video src="media/antigravity-workflow-live-promo.mp4" controls autoplay muted loop playsinline></video>
+    </section>
+
+    <section class="grid">
+      <article class="shot">
+        <img src="https://raw.githubusercontent.com/TideSparrow/antigravity-workflow-live/main/assets/showcase/software-factory-live.png" alt="3D Plush Mascot AI Software Factory Kanban Board in Light Mode" loading="lazy" />
+        <div class="shot-cap">
+          <strong>🏭 3D Plush Software Factory Floor (Queued → Building → Proving → Shipped)</strong>
+          8 specialist bots (Chief, Rivet, Brick, Stack, Volt, Lens, Poke, Dock) leap from seats onto cards with live speech bubbles, sparks, and [SHIPPED] stamps.
+        </div>
+      </article>
+      <article class="shot">
+        <img src="https://raw.githubusercontent.com/TideSparrow/antigravity-workflow-live/main/assets/showcase/software-factory-dark.png" alt="Night-Shift Multi-Project Dark Mode Software Factory Overview" loading="lazy" />
+        <div class="shot-cap">
+          <strong>🌙 Night-Shift Multi-Project Factory Control Room</strong>
+          Track 80+ global conversations across all projects in real time—including LLM thinking pauses &amp; subagent waits—with 1-click session switching.
+        </div>
+      </article>
+      <article class="shot">
+        <img src="https://raw.githubusercontent.com/TideSparrow/antigravity-workflow-live/main/assets/showcase/mascot-dispatch-spotlight.png" alt="Drag-a-Bot Specialist Task Dispatcher" loading="lazy" />
+        <div class="shot-cap">
+          <strong>🎯 Poke, Pet &amp; Drag-a-Bot Specialist Dispatcher</strong>
+          Click any plush bot for jelly-squish reactions, or drag a specialist bot onto the board to dispatch role-tailored prompts (`pstack`, Playwright proof, adversarial tests).
+        </div>
+      </article>
+      <article class="shot">
+        <img src="https://raw.githubusercontent.com/TideSparrow/antigravity-workflow-live/main/assets/showcase/skill-flow-poteto-mode.png" alt="Zero-Token Skill Flow Viewer for poteto-mode and SKILL.md playbooks" loading="lazy" />
+        <div class="shot-cap">
+          <strong>🧩 Zero-Token Skill Flow Viewer (`poteto-mode`, `pstack` &amp; 260+ Skills)</strong>
+          Visualize every locally installed `SKILL.md` playbook as an interactive DAG flowchart before spending a single LLM token.
+        </div>
+      </article>
+    </section>
+
+    <footer>
+      Built by <a href="https://github.com/TideSparrow">TideSparrow</a> · 100% Local-First · MIT License · <a href="https://github.com/TideSparrow/antigravity-workflow-live">GitHub Repository</a>
+    </footer>
+  </div>
 </body>
 </html>

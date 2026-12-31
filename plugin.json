@@ -1,8 +1,8 @@
 {
   "name": "workflow-live",
   "displayName": "Workflow Live",
-  "version": "2.0.0",
-  "description": "Real-time visual workflow graph for Antigravity: watch every step of a Skill or multi-step task light up as it runs, inspect child tool branches, switch sessions with a 4-edge magnetic bubble dock, and replay history.",
+  "version": "3.0.0",
+  "description": "AI Software Factory & live DAG workflow visualizer for Google Antigravity: 8 interactive 3D plush specialist bots (Queued -> Building -> Proving -> Shipped), cross-project session sync, expandable tool branches, and 0-token SKILL.md flowcharts.",
   "author": {
     "name": "TideSparrow",
     "url": "https://github.com/TideSparrow"

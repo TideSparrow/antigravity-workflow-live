@@ -1,6 +1,22 @@
 {
   "name": "workflow-live",
-  "version": "1.0.0",
+  "version": "3.0.0",
+  "description": "AI Software Factory Kanban, 8 interactive 3D plush specialist bots, live DAG workflow visualizer & zero-token Skill Flow Viewer plugin for Google Antigravity (inspired by @poteto Software Factory / pstack).",
+  "keywords": [
+    "software-factory",
+    "ai-software-factory",
+    "antigravity",
+    "google-antigravity",
+    "pstack",
+    "poteto-mode",
+    "multi-agent",
+    "agent-orchestration",
+    "kanban",
+    "workflow-visualization",
+    "mcp-app",
+    "dag",
+    "coding-agent"
+  ],
   "private": true,
   "type": "module",
   "scripts": {
