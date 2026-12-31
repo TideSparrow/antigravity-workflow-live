@@ -61,10 +61,14 @@ function getSnapshot({ runId, conversationId, preferUserFocused = false } = {}) 
   }
 
   const titlesMap = state.conversationTitles || {};
-  const resolveConvTitle = (r) =>
-    (r.conversationId && titlesMap[r.conversationId]) ||
-    titlesMap[r.id] ||
-    r.title;
+  const resolveConvTitle = (r) => {
+    const mapped = (r.conversationId && titlesMap[r.conversationId]) || titlesMap[r.id];
+    if (mapped) return mapped;
+    if (r.title && r.title !== 'Current Task') return r.title;
+    const firstTrace = (r.traces || [])[0];
+    if (firstTrace?.label && !/^\d+:\d+$/.test(firstTrace.label)) return firstTrace.label;
+    return '后台子代理任务';
+  };
 
   const activeRun = runs.find((r) => r.id === selectedId) || null;
   const boundConvId = activeRun?.conversationId || conversationId || state.lastUserConversationId || null;

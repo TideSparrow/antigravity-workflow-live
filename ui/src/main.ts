@@ -34,6 +34,7 @@ interface TraceItem {
   kind?: string;
   filePath?: string | null;
   label?: string;
+  detail?: string;
   status: 'running' | 'done' | 'failed';
   error?: string | null;
   startedAt?: number | null;
@@ -309,6 +310,39 @@ function getTraceVerbAndKind(t: TraceItem): { verb: string; kind: string } {
   return map[t.tool] || { verb: t.tool.slice(0, 6), kind: 'tool' };
 }
 
+function applyManualOrHostTheme(theme: 'light' | 'dark', isManual: boolean) {
+  applyDocumentTheme(theme);
+  if (isManual) {
+    document.documentElement.setAttribute('data-manual-theme', theme);
+  } else {
+    document.documentElement.removeAttribute('data-manual-theme');
+  }
+}
+
+function humanizeTraceTitle(t: TraceItem): { title: string; detail: string; badge: string } {
+  const vk = getTraceVerbAndKind(t);
+  const rawLabel = (t.label || '').trim();
+  const isMeaninglessRatio = /^\d+:\d+$/.test(rawLabel);
+  const cleanLabel = isMeaninglessRatio ? '' : rawLabel;
+
+  let title = cleanLabel;
+  if (!title) {
+    if (t.tool === 'generate_image') title = '生成 AI 视觉设计图';
+    else if (t.filePath) title = `${vk.verb} ${t.filePath.split('/').pop()}`;
+    else title = `${vk.verb} (${t.tool})`;
+  } else if (!title.includes(vk.verb) && title === t.tool) {
+    title = `${vk.verb} · ${t.tool}`;
+  }
+
+  const detail =
+    (t.error ? `报错: ${t.error}` : '') ||
+    (t.detail || '').trim() ||
+    (t.filePath ? t.filePath.split('/').slice(-3).join('/') : '') ||
+    `工具调用: ${t.tool}`;
+
+  return { title, detail, badge: vk.verb };
+}
+
 function getEffectiveGraph(run: WorkflowRun | null): {
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
@@ -318,18 +352,23 @@ function getEffectiveGraph(run: WorkflowRun | null): {
   if (run.nodes && run.nodes.length > 0) {
     return { nodes: run.nodes, edges: run.edges || [], isAutoTraceGraph: false };
   }
-  const traces = (run.traces || []).slice(-24);
-  const nodes: WorkflowNode[] = traces.map((t, idx) => ({
-    id: t.id || `trace_${idx}`,
-    title: t.label || t.tool,
-    description: t.tool,
-    type: 'tool',
-    status: t.status,
-    summary: t.error ? `Error: ${t.error}` : t.tool,
-    error: t.error,
-    startedAt: t.startedAt,
-    finishedAt: t.finishedAt,
-  }));
+  const traces = (run.traces || [])
+    .filter((t) => t.tool !== 'send_message')
+    .slice(-24);
+  const nodes: WorkflowNode[] = traces.map((t, idx) => {
+    const h = humanizeTraceTitle(t);
+    return {
+      id: t.id || `trace_${idx}`,
+      title: h.title,
+      description: h.detail,
+      type: 'tool',
+      status: t.status,
+      summary: h.detail,
+      error: t.error,
+      startedAt: t.startedAt,
+      finishedAt: t.finishedAt,
+    };
+  });
   const edges: WorkflowEdge[] = [];
   for (let i = 0; i < nodes.length - 1; i++) {
     edges.push({ from: nodes[i].id, to: nodes[i + 1].id });
@@ -791,6 +830,7 @@ interface FactoryCard {
   runId: string;
   nodeId: string;
   sessionTitle: string;
+  kindBadge: string;
   title: string;
   subtitle: string;
   column: 'queued' | 'building' | 'proving' | 'shipped';
@@ -927,10 +967,13 @@ function buildFactoryData(): {
       const sub =
         n.error ||
         (latestAct
-          ? `${getTraceVerbAndKind(latestAct).verb} ${latestAct.label || latestAct.tool}`
+          ? `${getTraceVerbAndKind(latestAct).verb}: ${latestAct.detail || latestAct.label || latestAct.tool}`
           : n.summary || n.description || '');
 
       const botMeta = BOT_DEFS.find((b) => b.key === botKey) || BOT_DEFS[0];
+      const kindBadge = latestAct
+        ? getTraceVerbAndKind(latestAct).verb
+        : botMeta.role;
       const pct =
         col === 'shipped'
           ? 100
@@ -946,6 +989,7 @@ function buildFactoryData(): {
         runId: r.id,
         nodeId: n.id,
         sessionTitle: sTitle,
+        kindBadge,
         title: n.title,
         subtitle: sub,
         column: col,
@@ -1133,12 +1177,12 @@ function renderFactoryView(): string {
            data-fcard-run="${escapeHtml(c.runId)}">
         ${mascotImg}
         <div class="f-card-top">
-          <span>${escapeHtml(c.numLabel)}${c.actions.length > 0 ? ` · ${c.actions.length}项` : ''}</span>
-          ${
-            usingAllSessions
-              ? `<span class="f-card-session" title="${escapeHtml(c.sessionTitle)}">${escapeHtml(c.sessionTitle)}</span>`
-              : ''
-          }
+          <span style="display:inline-flex;align-items:center;gap:5px;">
+            <span>${escapeHtml(c.numLabel)}</span>
+            <span class="f-card-kind">${escapeHtml(c.kindBadge)}</span>
+            ${c.actions.length > 0 ? `<span>· ${c.actions.length}项</span>` : ''}
+          </span>
+          <span class="f-card-session" title="${escapeHtml(c.sessionTitle)}">${escapeHtml(c.sessionTitle)}</span>
         </div>
         <div class="f-card-title">${escapeHtml(c.title)}</div>
         ${c.subtitle ? `<div class="f-card-sub" title="${escapeHtml(c.subtitle)}">${escapeHtml(c.subtitle)}</div>` : ''}
@@ -1871,12 +1915,12 @@ function bindEvents(nodes: WorkflowNode[]) {
   // Theme override toggle
   document.getElementById('btn-theme-light')?.addEventListener('click', () => {
     themeOverride = 'light';
-    applyDocumentTheme('light');
+    applyManualOrHostTheme('light', true);
     render();
   });
   document.getElementById('btn-theme-dark')?.addEventListener('click', () => {
     themeOverride = 'dark';
-    applyDocumentTheme('dark');
+    applyManualOrHostTheme('dark', true);
     render();
   });
 
@@ -1990,7 +2034,8 @@ function bindEvents(nodes: WorkflowNode[]) {
 
   document.getElementById('btn-history-trigger')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (window.innerWidth >= 860) return;
+    // Only skip popover when the persistent left history sidebar is actually visible (live mode on >=860px)
+    if (appMode === 'live' && window.innerWidth >= 860) return;
     historyOpen = !historyOpen;
     moreMenuOpen = false;
     render();
@@ -2549,7 +2594,7 @@ app.ontoolresult = (result) => {
 app.onhostcontextchanged = (ctx) => {
   if (ctx.theme) {
     hostTheme = ctx.theme === 'dark' ? 'dark' : 'light';
-    if (!themeOverride) applyDocumentTheme(ctx.theme);
+    if (!themeOverride) applyManualOrHostTheme(hostTheme, false);
   }
   if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
 };

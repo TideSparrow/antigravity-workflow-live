@@ -23,31 +23,165 @@ function readStdin() {
 
 function formatActionMeta(toolName, args) {
   const map = {
-    read_file: { verb: '读取', kind: 'read' },
-    edit_file: { verb: '编辑', kind: 'edit' },
-    write_file: { verb: '写入', kind: 'edit' },
-    run_command: { verb: '命令', kind: 'cmd' },
-    search_web: { verb: '搜索', kind: 'web' },
-    invoke_subagent: { verb: '子代理', kind: 'ai' },
-    call_mcp_tool: { verb: 'MCP', kind: 'mcp' },
-    ask_question: { verb: '提问', kind: 'human' },
+    read_file: { verb: '读取文件', kind: 'read' },
+    edit_file: { verb: '编辑代码', kind: 'edit' },
+    write_file: { verb: '写入文件', kind: 'edit' },
+    run_command: { verb: '执行命令', kind: 'cmd' },
+    search_web: { verb: '网页搜索', kind: 'web' },
+    invoke_subagent: { verb: '派发子代理', kind: 'ai' },
+    generate_image: { verb: '生成图片', kind: 'ai' },
+    call_mcp_tool: { verb: '调用工具', kind: 'mcp' },
+    ask_question: { verb: '向你确认', kind: 'human' },
+    grep_search: { verb: '搜索代码', kind: 'read' },
+    find_by_name: { verb: '查找文件', kind: 'read' },
   };
-  const info = map[toolName] || { verb: toolName, kind: 'tool' };
+  const info = map[toolName] || { verb: toolName.replace(/_/g, ' '), kind: 'tool' };
   const filePath = args && typeof args.Path === 'string' ? args.Path : null;
   return { ...info, filePath };
 }
 
-function summarizeArgs(toolName, args) {
-  if (!args || typeof args !== 'object') return '';
-  if (args.toolSummary) return String(args.toolSummary);
-  if (args.CommandLine) return String(args.CommandLine).slice(0, 80);
-  if (args.Path) return String(args.Path).split('/').slice(-2).join('/');
-  if (args.query) return String(args.query).slice(0, 70);
-  if (args.Role) return `${args.Role}${args.TypeName ? ` (${args.TypeName})` : ''}`;
-  if (args.ToolName) return `${args.ServerName || 'mcp'}:${args.ToolName}`;
-  if (args.focus) return String(args.focus);
-  const firstVal = Object.values(args).find((v) => typeof v === 'string' && v.trim().length > 0);
-  return firstVal ? String(firstVal).slice(0, 70) : '';
+function shortPath(p) {
+  if (!p || typeof p !== 'string') return '';
+  const parts = p.split('/').filter(Boolean);
+  return parts.slice(-2).join('/');
+}
+
+function extractRichTaskInfo(toolName, args) {
+  if (!args || typeof args !== 'object') {
+    return { title: toolName.replace(/_/g, ' '), detail: '' };
+  }
+
+  // 1. Image generation (avoid picking AspectRatio "9:16"!)
+  if (toolName === 'generate_image' || args.Prompt && (args.ImageName || args.AspectRatio)) {
+    const imgName = args.ImageName ? String(args.ImageName).replace(/[_-]+/g, ' ') : '';
+    const promptStr = args.Prompt ? String(args.Prompt).replace(/\s+/g, ' ').trim() : '';
+    const title = imgName
+      ? `生成图片 · ${imgName.slice(0, 42)}`
+      : promptStr
+      ? `生成图片 · ${promptStr.slice(0, 38)}`
+      : '生成设计图片';
+    const ratio = args.AspectRatio ? `[${args.AspectRatio}] ` : '';
+    return {
+      title,
+      detail: `${ratio}${promptStr}`.slice(0, 220),
+    };
+  }
+
+  // 2. Shell commands
+  if (toolName === 'run_command' || args.CommandLine) {
+    const summary = args.toolSummary ? String(args.toolSummary).trim() : '';
+    const cmd = args.CommandLine ? String(args.CommandLine).replace(/\s+/g, ' ').trim() : '';
+    return {
+      title: summary || `执行命令 · ${cmd.slice(0, 40)}`,
+      detail: cmd.slice(0, 220),
+    };
+  }
+
+  // 3. File operations (read_file, edit_file, write_file)
+  if (args.Path && typeof args.Path === 'string') {
+    const sp = shortPath(args.Path);
+    const base = args.Path.split('/').pop() || sp;
+    if (toolName === 'read_file') {
+      const range =
+        args.StartLine || args.EndLine
+          ? ` (第 ${args.StartLine || 1}-${args.EndLine || '末'} 行)`
+          : '';
+      return {
+        title: `读取 ${base}`,
+        detail: `${sp}${range}`,
+      };
+    }
+    if (toolName === 'edit_file') {
+      const editCount = Array.isArray(args.Edits) ? `${args.Edits.length} 处修改 · ` : '';
+      return {
+        title: `编辑 ${base}`,
+        detail: `${editCount}${sp}`,
+      };
+    }
+    if (toolName === 'write_file') {
+      const artSum = args.ArtifactMetadata?.Summary
+        ? String(args.ArtifactMetadata.Summary).replace(/\s+/g, ' ').trim()
+        : '';
+      return {
+        title: `写入 ${base}`,
+        detail: artSum ? `${sp} — ${artSum.slice(0, 160)}` : sp,
+      };
+    }
+    return { title: `${toolName} · ${base}`, detail: sp };
+  }
+
+  // 4. Subagent invocation
+  if (toolName === 'invoke_subagent' || args.Role) {
+    const role = args.Role ? String(args.Role).trim() : '子代理任务';
+    const type = args.TypeName ? ` (${args.TypeName})` : '';
+    const prompt = args.Prompt ? String(args.Prompt).replace(/\s+/g, ' ').trim() : '';
+    return {
+      title: `${role}${type}`,
+      detail: prompt.slice(0, 220),
+    };
+  }
+
+  // 5. MCP tool call
+  if (toolName === 'call_mcp_tool' || args.ToolName) {
+    const server = args.ServerName ? String(args.ServerName).split('_')[0] : 'MCP';
+    const tname = args.ToolName ? String(args.ToolName) : toolName;
+    const subArgs = args.Arguments && typeof args.Arguments === 'object' ? args.Arguments : {};
+    const hint =
+      subArgs.title ||
+      subArgs.text ||
+      subArgs.query ||
+      subArgs.url ||
+      subArgs.output_path ||
+      '';
+    return {
+      title: `${server} · ${tname}`,
+      detail: hint ? String(hint).replace(/\s+/g, ' ').trim().slice(0, 200) : '',
+    };
+  }
+
+  // 6. Web / code search / ask_question
+  if (args.query || args.Query || args.Pattern) {
+    const q = String(args.query || args.Query || args.Pattern).trim();
+    return {
+      title: `搜索 · ${q.slice(0, 42)}`,
+      detail: q.slice(0, 200),
+    };
+  }
+  if (toolName === 'ask_question' && Array.isArray(args.questions) && args.questions[0]?.question) {
+    const q = String(args.questions[0].question).trim();
+    return { title: '等待你确认选项', detail: q.slice(0, 200) };
+  }
+
+  // 7. Smart fallback: prefer descriptive keys and skip short enum/ratio strings like "9:16", "high", "true"
+  const preferredKeys = ['title', 'Title', 'summary', 'Summary', 'Prompt', 'prompt', 'description', 'Description', 'Message', 'message', 'text'];
+  for (const k of preferredKeys) {
+    if (typeof args[k] === 'string' && args[k].trim().length > 2) {
+      const val = args[k].replace(/\s+/g, ' ').trim();
+      return {
+        title: `${toolName.replace(/_/g, ' ')} · ${val.slice(0, 38)}`,
+        detail: val.slice(0, 220),
+      };
+    }
+  }
+
+  const meaningful = Object.entries(args).find(([k, v]) => {
+    if (typeof v !== 'string') return false;
+    const s = v.trim();
+    if (s.length < 6) return false;
+    if (/^\d+:\d+$/.test(s)) return false;
+    if (/^(true|false|inherit|high|medium|low|auto)$/i.test(s)) return false;
+    return !/ratio|mode|level|type/i.test(k);
+  });
+
+  if (meaningful) {
+    const s = String(meaningful[1]).replace(/\s+/g, ' ').trim();
+    return {
+      title: `${toolName.replace(/_/g, ' ')} · ${s.slice(0, 38)}`,
+      detail: s.slice(0, 220),
+    };
+  }
+
+  return { title: toolName.replace(/_/g, ' '), detail: '' };
 }
 
 function isInternalFlowTool(name) {
@@ -126,10 +260,13 @@ async function main() {
   try {
     const convId = payload.conversationId || 'default';
     const rawTitle = (payload.lastUserInput || '').trim().replace(/\s+/g, ' ');
-    const title = rawTitle ? rawTitle.slice(0, 60) : 'Current Task';
+    const title = rawTitle ? rawTitle.slice(0, 60) : '';
     const state = readState(dataDir);
+    const isKnownTopLevelConv = Boolean(
+      convId && state.conversationTitles && state.conversationTitles[convId]
+    );
 
-    if (convId && convId !== 'default') {
+    if (convId && convId !== 'default' && isKnownTopLevelConv) {
       state.lastConversationId = convId;
     }
 
@@ -138,9 +275,17 @@ async function main() {
     }
 
     if (event === 'PreInvocation') {
-      if (convId && convId !== 'default') {
+      const topLevelNow = Boolean(
+        convId && state.conversationTitles && state.conversationTitles[convId]
+      );
+      if (convId && convId !== 'default' && topLevelNow) {
         state.lastUserConversationId = convId;
+        state.lastConversationId = convId;
       }
+      const fallbackTitle =
+        (state.conversationTitles && state.conversationTitles[convId]) ||
+        title ||
+        '子代理后台任务';
       const existing = getLatestRunForConversation(state, convId);
       const hasFinishedContent =
         existing &&
@@ -149,19 +294,18 @@ async function main() {
           (existing.traces && existing.traces.length > 0));
 
       if (!existing || hasFinishedContent) {
-        // Archive previous finished run into history and start a fresh run for this new user turn!
         createRun(state, `${convId}__${Date.now()}`, {
           conversationId: convId,
-          title,
+          title: fallbackTitle,
           source: 'hooks',
           status: 'idle',
         });
       } else {
-        if (rawTitle && existing.source !== 'workflow' && existing.nodes.length === 0) {
+        if (title && existing.source !== 'workflow' && existing.nodes.length === 0) {
           existing.title = title;
         }
         existing.updatedAt = Date.now();
-        state.activeRunId = existing.id;
+        if (topLevelNow) state.activeRunId = existing.id;
       }
       writeState(dataDir, state);
     } else if (event === 'PreToolUse' || event === 'PostToolUse') {
@@ -224,10 +368,18 @@ async function main() {
           writeState(dataDir, state);
         }
       } else if (toolName !== 'update_focus') {
-        const run = ensureActiveRunForConversation(state, convId, title);
+        const rich = extractRichTaskInfo(toolName, args);
+        const autoRunTitle =
+          (state.conversationTitles && state.conversationTitles[convId]) ||
+          title ||
+          rich.title ||
+          '后台子任务';
+        const run = ensureActiveRunForConversation(state, convId, autoRunTitle);
+        if (!run.title || run.title === 'Current Task' || run.title === '子代理后台任务') {
+          run.title = autoRunTitle;
+        }
         const now = Date.now();
         const traceId = tc.id || `${toolName}_${payload.stepIdx ?? now}`;
-        const label = summarizeArgs(toolName, args);
         const meta = formatActionMeta(toolName, args);
         const activeNode =
           (run.nodes || []).find((n) => n.status === 'running') ||
@@ -243,7 +395,8 @@ async function main() {
             verb: meta.verb,
             kind: meta.kind,
             filePath: meta.filePath,
-            label,
+            label: rich.title,
+            detail: rich.detail,
             status: 'running',
             error: null,
             startedAt: now,
@@ -259,7 +412,8 @@ async function main() {
             verb: meta.verb,
             kind: meta.kind,
             filePath: meta.filePath,
-            label,
+            label: rich.title,
+            detail: rich.detail,
             status: failed ? 'failed' : 'done',
             error: payload.error ? String(payload.error).slice(0, 240) : null,
             finishedAt: now,
@@ -267,7 +421,7 @@ async function main() {
           run.status = computeRunStatus(run);
         }
         run.updatedAt = now;
-        state.activeRunId = run.id;
+        if (isKnownTopLevelConv) state.activeRunId = run.id;
         writeState(dataDir, state);
       }
     } else if (event === 'Stop') {
