@@ -134,12 +134,17 @@ const STATUS_LABELS: Record<string, string> = {
 const app = new App({ name: 'Workflow Live', version: '2.0.0' }, {});
 
 let snapshot: Snapshot = { activeRunId: null, activeRun: null, runs: [] };
-// Conversation this pane belongs to (follows new turns in THIS conversation, never hijacked by background sessions)
+// Conversation that originally opened/owns this side pane (for app.sendMessage safety)
+let owningConversationId: string | null = null;
+// Conversation currently inspected in this pane
 let boundConversationId: string | null = null;
 // Non-null only when the user explicitly clicked a historical run to replay it
 let replayRunId: string | null = null;
 let selectedNodeId: string | null = null;
+let selectedCardUid: string | null = null;
 let expandedNodeId: string | null = null;
+let toastText = '';
+let toastTimer: any = null;
 let userCollapsedExpanded = false;
 let appMode: 'factory' | 'live' | 'skills' = 'factory';
 let viewMode: 'graph' | 'mini' | 'trace' = 'graph';
@@ -343,6 +348,49 @@ function applyManualOrHostTheme(theme: 'light' | 'dark', isManual: boolean) {
   } else {
     document.documentElement.removeAttribute('data-manual-theme');
   }
+}
+
+async function copyTextSafe(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback to textarea copy for sandboxed iframes
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    ta.style.pointerEvents = 'none';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function showToast(msg: string, durationMs = 3400) {
+  toastText = msg;
+  if (toastTimer) clearTimeout(toastTimer);
+  const existing = document.getElementById('wf-toast');
+  if (existing) {
+    existing.textContent = msg;
+  } else {
+    render();
+  }
+  toastTimer = setTimeout(() => {
+    toastText = '';
+    const el = document.getElementById('wf-toast');
+    if (el) el.remove();
+  }, durationMs);
 }
 
 function humanizeTraceTitle(t: TraceItem): { title: string; detail: string; badge: string } {
@@ -1006,11 +1054,13 @@ interface FactoryCard {
   uid: string;
   numLabel: string;
   runId: string;
+  conversationId: string | null;
   nodeId: string;
   sessionTitle: string;
   kindBadge: string;
   title: string;
   subtitle: string;
+  filePath: string | null;
   column: 'queued' | 'building' | 'proving' | 'shipped';
   botKey: BotDef['key'];
   progressPct: number;
@@ -1021,6 +1071,8 @@ interface FactoryCard {
   showMascotOnCard: boolean;
   tilted: boolean;
 }
+
+let lastFactoryCards: FactoryCard[] = [];
 
 function inferBotAndPhase(
   node: WorkflowNode,
@@ -1170,15 +1222,24 @@ function buildFactoryData(): {
           ? Math.min(88, 34 + actions.length * 11)
           : 0;
 
+      const traceById = (r.traces || []).find((t) => t.id === n.id);
+      const cardFilePath =
+        latestAct?.filePath ||
+        traceById?.filePath ||
+        [...actions].reverse().find((a) => a.filePath)?.filePath ||
+        null;
+
       rawCards.push({
         uid: `${r.id}::${n.id}`,
         numLabel: `#${Math.max(1, seq--)}`,
         runId: r.id,
+        conversationId: r.conversationId || (r.id.startsWith('conv:') ? r.id.slice(5) : null),
         nodeId: n.id,
         sessionTitle: sTitle,
         kindBadge,
         title: n.title,
         subtitle: sub,
+        filePath: cardFilePath,
         column: col,
         botKey,
         progressPct: pct,
@@ -1241,6 +1302,7 @@ function buildFactoryData(): {
     );
   });
 
+  lastFactoryCards = rawCards;
   return { cards: filteredCards, botStates, usingAllSessions: useAll };
 }
 
@@ -1319,7 +1381,9 @@ function renderFactoryView(): string {
     `;
 
   const renderCard = (c: FactoryCard) => {
-    const isSel = selectedNodeId === c.nodeId && (!replayRunId || replayRunId === c.runId);
+    const isSel =
+      selectedCardUid === c.uid ||
+      (!usingAllSessions && selectedNodeId === c.nodeId && (!replayRunId || replayRunId === c.runId));
     const isExp = expandedNodeId === c.uid;
     const mascotImg = c.showMascotOnCard
       ? `<img class="card-mascot ${c.column === 'building' || c.column === 'proving' ? 'active-bob' : ''}" src="${
@@ -1381,7 +1445,9 @@ function renderFactoryView(): string {
       } ${c.failed ? 'failed' : ''}"
            data-fcard-uid="${escapeHtml(c.uid)}"
            data-fcard-node="${escapeHtml(c.nodeId)}"
-           data-fcard-run="${escapeHtml(c.runId)}">
+           data-fcard-run="${escapeHtml(c.runId)}"
+           data-fcard-conv="${escapeHtml(c.conversationId || '')}"
+           data-fcard-session="${escapeHtml(c.sessionTitle)}">
         ${mascotImg}
         <div class="f-card-top">
           <span class="f-card-top-left">
@@ -1391,7 +1457,14 @@ function renderFactoryView(): string {
           </span>
           ${
             usingAllSessions
-              ? `<span class="f-card-session" title="${escapeHtml(c.sessionTitle)}">${escapeHtml(c.sessionTitle)}</span>`
+              ? `<button class="f-card-session"
+                         data-jump-conv="${escapeHtml(c.conversationId || '')}"
+                         data-jump-run="${escapeHtml(c.runId)}"
+                         data-jump-title="${escapeHtml(c.sessionTitle)}"
+                         title="${escapeHtml(`点击切换到会话「${c.sessionTitle}」（并复制会话名用于 ⌘K 切主对话）`)}">
+                   <span class="f-card-session-text">${escapeHtml(c.sessionTitle)}</span>
+                   <span class="f-card-session-arrow">↗</span>
+                 </button>`
               : ''
           }
         </div>
@@ -1823,8 +1896,55 @@ function render() {
     }
   }
 
+  const selectedFactoryCard = isFactoryMode
+    ? lastFactoryCards.find((c) => c.uid === selectedCardUid) || null
+    : null;
+
   let inspectorHtml = '';
-  if (selectedNode) {
+  if (isFactoryMode && selectedFactoryCard) {
+    const fc = selectedFactoryCard;
+    const isSameOwningConv =
+      !owningConversationId || !fc.conversationId || fc.conversationId === owningConversationId;
+    inspectorHtml = `
+      <div class="inspector">
+        <div class="inspector-left">
+          <img src="${MASCOT_SPRITES[fc.botKey]}" alt="${fc.botKey}" style="width:30px;height:30px;object-fit:contain;flex-shrink:0;" />
+          <div class="inspector-info">
+            <div class="inspector-title">${escapeHtml(fc.title)}${
+              fc.elapsedText ? ` · ${escapeHtml(fc.elapsedText)}` : ''
+            }</div>
+            <div class="inspector-sub ${fc.failed ? 'error' : ''}" title="${escapeHtml(
+              `[${fc.sessionTitle}] ${fc.subtitle || fc.kindBadge}`
+            )}">会话: ${escapeHtml(fc.sessionTitle)}${
+              fc.subtitle ? ` · ${escapeHtml(fc.subtitle)}` : ''
+            }</div>
+          </div>
+        </div>
+        <div class="inspector-actions">
+          ${
+            factoryScope === 'all'
+              ? `<button class="btn primary" id="btn-fcard-switch-conv" title="将当前看板切换到该会话">🎯 切到该会话</button>`
+              : ''
+          }
+          <button class="btn" id="btn-fcard-open-graph" title="打开该会话的节点流程图">🔀 流程图</button>
+          ${
+            fc.filePath
+              ? `<button class="btn" id="btn-fcard-open-file" data-open-path="${escapeHtml(
+                  fc.filePath
+                )}" title="在右侧面板打开关联文件">📄 打开文件</button>`
+              : ''
+          }
+          <button class="btn" id="btn-fcard-copy-conv" title="复制会话名，按 ⌘K 粘贴回车即可切到左侧主聊天窗口">⌘K 定位主对话</button>
+          ${
+            canSendMessage && isSameOwningConv
+              ? `<button class="btn" id="btn-fcard-ask">问 Agent</button>`
+              : ''
+          }
+          <button class="btn-close" id="btn-close-inspector" title="关闭">✕</button>
+        </div>
+      </div>
+    `;
+  } else if (selectedNode) {
     const sem = getSemanticIcon(selectedNode);
     const dur = formatDuration(selectedNode.startedAt, selectedNode.finishedAt);
     const sub = selectedNode.error || selectedNode.summary || selectedNode.description || STATUS_LABELS[selectedNode.status] || '';
@@ -1930,7 +2050,12 @@ function render() {
                         : displayTitle
                     )}</span>
                     ${!isGlobalWide ? chevronSvg : ''}
-                  </button>`
+                  </button>
+                  ${
+                    isFactoryMode && factoryScope === 'current'
+                      ? `<button class="quick-global-btn" id="btn-quick-global" title="返回全局所有项目工厂总览">🌐 全览</button>`
+                      : ''
+                  }`
                   : ''
               }
               ${
@@ -2081,6 +2206,7 @@ function render() {
         <div class="workspace" id="workspace">
           ${mainContent}
           ${appMode === 'live' ? renderSessionOrb(run?.id ?? null) : ''}
+          ${toastText ? `<div class="wf-toast" id="wf-toast">${escapeHtml(toastText)}</div>` : ''}
           ${inspectorHtml}
           ${spotlightHtml}
         </div>
@@ -2111,6 +2237,7 @@ function bindEvents(nodes: WorkflowNode[]) {
     historyOpen = false;
     moreMenuOpen = false;
     selectedNodeId = null;
+    selectedCardUid = null;
     expandedNodeId = null;
     render();
   });
@@ -2118,12 +2245,14 @@ function bindEvents(nodes: WorkflowNode[]) {
     appMode = 'live';
     skillPickerOpen = false;
     selectedNodeId = null;
+    selectedCardUid = null;
     expandedNodeId = null;
     render();
   });
   document.getElementById('mode-skills')?.addEventListener('click', () => {
     appMode = 'skills';
     selectedNodeId = null;
+    selectedCardUid = null;
     expandedNodeId = null;
     historyOpen = false;
     moreMenuOpen = false;
@@ -2154,6 +2283,15 @@ function bindEvents(nodes: WorkflowNode[]) {
   document.getElementById('btn-jump-all-active')?.addEventListener('click', () => {
     saveFactoryScope('all');
     replayRunId = null;
+    selectedCardUid = null;
+    render();
+  });
+
+  document.getElementById('btn-quick-global')?.addEventListener('click', () => {
+    saveFactoryScope('all');
+    replayRunId = null;
+    selectedCardUid = null;
+    selectedNodeId = null;
     render();
   });
 
@@ -2181,15 +2319,60 @@ function bindEvents(nodes: WorkflowNode[]) {
     });
   });
 
-  // Factory card clicks (toggle inline child actions + bottom inspector)
+  const switchToCardConversation = async (
+    convId: string | null,
+    runId: string | null,
+    sessionTitle: string,
+    targetMode: 'factory' | 'live' = 'factory',
+    focusNodeId: string | null = null
+  ) => {
+    if (convId) {
+      boundConversationId = convId;
+      replayRunId = null;
+    } else if (runId) {
+      if (runId.startsWith('conv:')) {
+        boundConversationId = runId.slice(5);
+        replayRunId = null;
+      } else {
+        replayRunId = runId;
+      }
+    }
+    saveFactoryScope('current');
+    appMode = targetMode;
+    selectedCardUid = null;
+    selectedNodeId = focusNodeId;
+    hasUserPanned = false;
+    const copied = sessionTitle ? await copyTextSafe(sessionTitle) : false;
+    showToast(
+      copied
+        ? `已切换到「${sessionTitle}」· 已复制会话名，按 ⌘K 粘贴回车可切左侧主对话`
+        : `已切换到会话「${sessionTitle || '目标会话'}」`
+    );
+    await pollState();
+  };
+
+  // Direct 1-click switch via the session pill on top-right of each Factory card
+  document.querySelectorAll('[data-jump-conv], [data-jump-run]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      const el = btn as HTMLElement;
+      const convId = el.dataset.jumpConv || null;
+      const runId = el.dataset.jumpRun || null;
+      const sTitle = el.dataset.jumpTitle || '';
+      switchToCardConversation(convId, runId, sTitle, 'factory');
+    });
+  });
+
+  // Factory card clicks (single-click: toggle inline child actions + bottom inspector; double-click in global view: switch to session)
   document.querySelectorAll('.f-card').forEach((el) => {
     el.addEventListener('click', (ev) => {
-      if ((ev.target as HTMLElement).closest('.mini-child-row.clickable')) return;
+      if ((ev.target as HTMLElement).closest('.mini-child-row.clickable, .f-card-session')) return;
       const uid = (el as HTMLElement).dataset.fcardUid || null;
       const nid = (el as HTMLElement).dataset.fcardNode || null;
       const rid = (el as HTMLElement).dataset.fcardRun || null;
       expandedNodeId = expandedNodeId === uid ? null : uid;
-      selectedNodeId = selectedNodeId === nid ? null : nid;
+      selectedCardUid = selectedCardUid === uid ? null : uid;
+      selectedNodeId = selectedCardUid ? nid : null;
       if (rid && snapshot.activeRun?.id !== rid && factoryScope !== 'all') {
         if (rid.startsWith('conv:')) {
           boundConversationId = rid.slice(5);
@@ -2202,7 +2385,74 @@ function bindEvents(nodes: WorkflowNode[]) {
         render();
       }
     });
+
+    el.addEventListener('dblclick', (ev) => {
+      if ((ev.target as HTMLElement).closest('.mini-child-row.clickable, .f-card-session')) return;
+      if (factoryScope !== 'all') return;
+      const h = el as HTMLElement;
+      const convId = h.dataset.fcardConv || null;
+      const runId = h.dataset.fcardRun || null;
+      const sTitle = h.dataset.fcardSession || '';
+      switchToCardConversation(convId, runId, sTitle, 'factory');
+    });
   });
+
+  // Factory card bottom inspector actions
+  const activeFactoryCard =
+    appMode === 'factory' ? lastFactoryCards.find((c) => c.uid === selectedCardUid) || null : null;
+  if (activeFactoryCard) {
+    document.getElementById('btn-fcard-switch-conv')?.addEventListener('click', () => {
+      switchToCardConversation(
+        activeFactoryCard.conversationId,
+        activeFactoryCard.runId,
+        activeFactoryCard.sessionTitle,
+        'factory'
+      );
+    });
+    document.getElementById('btn-fcard-open-graph')?.addEventListener('click', () => {
+      switchToCardConversation(
+        activeFactoryCard.conversationId,
+        activeFactoryCard.runId,
+        activeFactoryCard.sessionTitle,
+        'live',
+        activeFactoryCard.nodeId
+      );
+    });
+    document.getElementById('btn-fcard-open-file')?.addEventListener('click', async () => {
+      if (!activeFactoryCard.filePath) return;
+      try {
+        await (app as any).request(
+          {
+            method: 'com.google.antigravity/toggle-aux-pane',
+            params: { tabType: 'fileView', uri: `file://${activeFactoryCard.filePath}` },
+          },
+          { parse: (x: any) => x }
+        );
+      } catch {
+        showToast('当前全屏视图不支持侧栏预览文件，可在会话侧边栏中打开');
+      }
+    });
+    document.getElementById('btn-fcard-copy-conv')?.addEventListener('click', async () => {
+      const ok = await copyTextSafe(activeFactoryCard.sessionTitle);
+      showToast(
+        ok
+          ? `已复制「${activeFactoryCard.sessionTitle}」，按 ⌘K 粘贴回车即可切到左侧主对话`
+          : `会话名：${activeFactoryCard.sessionTitle}（可按 ⌘K 搜索切换）`
+      );
+    });
+    document.getElementById('btn-fcard-ask')?.addEventListener('click', async () => {
+      if (!canSendMessage) return;
+      await app.sendMessage({
+        role: 'user',
+        content: [
+          {
+            type: 'text',
+            text: `请简要说明步骤「${activeFactoryCard.title}」的当前进度、产出或报错原因。`,
+          },
+        ],
+      });
+    });
+  }
 
   // Spotlight "+ New Task" modal
   document.getElementById('btn-open-spotlight')?.addEventListener('click', () => {
@@ -2449,6 +2699,7 @@ function bindEvents(nodes: WorkflowNode[]) {
 
   document.getElementById('btn-close-inspector')?.addEventListener('click', () => {
     selectedNodeId = null;
+    selectedCardUid = null;
     render();
   });
 
@@ -2777,7 +3028,11 @@ function applySnapshot(data: any, bindFromTool = false) {
     runs: Array.isArray(data.runs) ? data.runs : [],
     serverTime: data.serverTime,
   };
+  if (!owningConversationId && snapshot.boundConversationId) {
+    owningConversationId = snapshot.boundConversationId;
+  }
   if (bindFromTool && snapshot.boundConversationId) {
+    owningConversationId = snapshot.boundConversationId;
     boundConversationId = snapshot.boundConversationId;
     replayRunId = null;
   } else if (!boundConversationId && snapshot.boundConversationId) {
