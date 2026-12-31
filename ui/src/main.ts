@@ -179,6 +179,9 @@ let themeOverride: 'light' | 'dark' | null = null;
 let hostTheme: 'light' | 'dark' = 'light';
 let spotlightOpen = false;
 let spotlightPrompt = '';
+let spotlightBotKey: 'chief' | 'rivet' | 'brick' | 'stack' | 'volt' | 'lens' | 'poke' | 'dock' = 'chief';
+let demoStage: 0 | 1 | 2 | 3 | 4 = 0;
+let demoTimers: any[] = [];
 let canSendMessage = false;
 let canUpdateContext = false;
 
@@ -1050,6 +1053,39 @@ const BOT_DEFS: BotDef[] = [
   { key: 'dock', name: 'Dock', role: '封箱交付', color: '#b45309' },
 ];
 
+const BOT_WORK_LINES: Record<BotDef['key'], (task: string) => string> = {
+  chief: (t) => `本主管正在统筹拆解：${t} 👑`,
+  rivet: (t) => `护目镜戴好啦，正在精修：${t} 🥽`,
+  brick: (t) => `小铁锤叮当敲代码中：${t} 🔨`,
+  stack: (t) => `火力全开跑构建命令：${t} 🔩`,
+  volt: (t) => `头顶灯泡亮起！高速检索：${t} 💡`,
+  lens: (t) => `咔嚓！正在巡检取证：${t} 📸`,
+  poke: (t) => `戴好防撞头盔做破坏测试：${t} ⛑️`,
+  dock: (t) => `胶带封箱准备盖 SHIPPED 章：${t} 🚧`,
+};
+
+const BOT_POKE_LINES: Record<BotDef['key'], string[]> = {
+  chief: ['嗷呜~ 别捏皇冠，正在排兵布阵呢 (^◡^)', '需要新功能？拖我到看板直接派活！👑', '全厂小怪兽干劲满满！✨'],
+  rivet: ['Q弹羊毛毡手感不错吧~ 像素对齐中！🥽', '刚拧紧一颗 CSS 螺丝 ✨', '拖我到左列可以派前端界面活哦！'],
+  brick: ['嘿哟！这逻辑稳如红砖 🔨', '别挠痒痒，锤子差点敲歪啦 (^◡^)', '核心代码交给我最放心！⚡'],
+  stack: ['打包零报错，丝滑起飞~ 🔩', '轰隆隆~ 编译流水线满速运转中！', '拖我上看板可一键派构建脚本任务！'],
+  volt: ['滋滋⚡ 灵感灯泡 1000 瓦发光中！', '全库代码秒级扫描完毕 💡', '戳我一下，检索速度 +20%！'],
+  lens: ['咔嚓📸 给你也拍张特写！', '每个像素都逃不过我的单反镜头~', '拖我上看板可派浏览器巡检截图！'],
+  poke: ['咚！防撞头盔测试通过，没崩！⛑️', '最喜欢找边界 Bug 了 (^◡^)', '拖我到看板让我帮你做全面校验！'],
+  dock: ['SHIPPED 印章已经沾满绿印泥啦！📦', '每一张交付卡我都亲自护送过列~', '随时准备打包推送上线！🚧'],
+};
+
+const BOT_DISPATCH_TEMPLATES: Record<BotDef['key'], string[]> = {
+  chief: ['帮我拆解接下来的开发计划并分步执行', '梳理当前项目架构并列出优化优先级', '检查当前未收尾的任务并推进完成'],
+  rivet: ['优化当前界面的视觉细节与响应式排版', '检查亮色与暗色主题下的配色对比度', '给关键交互补上细腻流畅的过渡动效'],
+  brick: ['排查核心业务逻辑中的边界情况与潜在缺陷', '重构并精简核心模块代码，保持零回归', '检查状态同步与异常兜底处理逻辑'],
+  stack: ['执行一次完整的项目构建并确认零报错', '检查依赖配置与打包产物大小并优化', '运行自动化脚本验证构建与部署流程'],
+  volt: ['快速检索代码库，定位与当前问题相关的实现', '扫描近期修改过的文件并总结核心变更点', '调研现有工具与配置并给出最简方案'],
+  lens: ['打开浏览器实际巡检页面交互并截图取证', '对比设计预期与实际渲染效果，排查视觉走样', '验证移动端/窄栏宽度下的实际展示效果'],
+  poke: ['对刚才的改动做一次严格的边界测试与语法校验', '模拟异常输入与极端操作，看看会不会报错', '运行测试套件并核对所有验收项'],
+  dock: ['检查 Git 变更状态，整理提交并同步到远程仓库', '核对 README 文档与最新功能是否保持一致', '做上线前最终验收清单检查'],
+};
+
 interface FactoryCard {
   uid: string;
   numLabel: string;
@@ -1112,11 +1148,301 @@ function inferBotAndPhase(
   return { botKey: 'brick', isProving: false };
 }
 
+function buildDemoFactoryData(): {
+  cards: FactoryCard[];
+  botStates: Map<BotDef['key'], { working: boolean; task: string; pct: number }>;
+  usingAllSessions: boolean;
+} {
+  const s = demoStage;
+  const demoCards: FactoryCard[] = [];
+
+  if (s === 1) {
+    demoCards.push(
+      {
+        uid: 'demo::d1',
+        numLabel: '#318',
+        runId: 'demo',
+        conversationId: null,
+        nodeId: 'd1',
+        sessionTitle: '软件工厂实景演练',
+        kindBadge: '拆解派活',
+        title: '拆解多代理协同流水线方案',
+        subtitle: 'Chief 正在把大需求拆成可独立验证的小切片...',
+        filePath: null,
+        column: 'queued',
+        botKey: 'chief',
+        progressPct: 20,
+        barColor: '#f97316',
+        elapsedText: '0.8s',
+        failed: false,
+        actions: [],
+        showMascotOnCard: true,
+        tilted: false,
+      },
+      {
+        uid: 'demo::d2',
+        numLabel: '#317',
+        runId: 'demo',
+        conversationId: null,
+        nodeId: 'd2',
+        sessionTitle: '软件工厂实景演练',
+        kindBadge: '编辑代码',
+        title: '渲染 3D 羊毛毡小怪兽悬浮物理舞台',
+        subtitle: 'Rivet 正在精修抛物线飞跃与 Q 弹果冻形变',
+        filePath: null,
+        column: 'building',
+        botKey: 'rivet',
+        progressPct: 58,
+        barColor: '#65a30d',
+        elapsedText: '2.4s',
+        failed: false,
+        actions: [],
+        showMascotOnCard: true,
+        tilted: false,
+      },
+      {
+        uid: 'demo::d3',
+        numLabel: '#316',
+        runId: 'demo',
+        conversationId: null,
+        nodeId: 'd3',
+        sessionTitle: '软件工厂实景演练',
+        kindBadge: '核心逻辑',
+        title: '注入跨列 FLIP 护送与盖章粒子引擎',
+        subtitle: 'Brick 正挥舞小铁锤敲入弹簧阻尼参数...',
+        filePath: null,
+        column: 'building',
+        botKey: 'brick',
+        progressPct: 74,
+        barColor: '#ef4444',
+        elapsedText: '3.1s',
+        failed: false,
+        actions: [],
+        showMascotOnCard: true,
+        tilted: true,
+      },
+      {
+        uid: 'demo::d0',
+        numLabel: '#315',
+        runId: 'demo',
+        conversationId: null,
+        nodeId: 'd0',
+        sessionTitle: '软件工厂实景演练',
+        kindBadge: '封箱交付',
+        title: '265 个本机 Skill 零 Token 流程解析',
+        subtitle: '全部静态流程图校验通过',
+        filePath: null,
+        column: 'shipped',
+        botKey: 'dock',
+        progressPct: 100,
+        barColor: '#b45309',
+        elapsedText: '1.9s',
+        failed: false,
+        actions: [],
+        showMascotOnCard: false,
+        tilted: false,
+      }
+    );
+  } else if (s === 2) {
+    demoCards.push(
+      {
+        uid: 'demo::d1',
+        numLabel: '#318',
+        runId: 'demo',
+        conversationId: null,
+        nodeId: 'd1',
+        sessionTitle: '软件工厂实景演练',
+        kindBadge: '构建命令',
+        title: '拆解多代理协同流水线方案',
+        subtitle: 'Stack 接手执行单文件极速打包编译...',
+        filePath: null,
+        column: 'building',
+        botKey: 'stack',
+        progressPct: 68,
+        barColor: '#0d9488',
+        elapsedText: '3.0s',
+        failed: false,
+        actions: [],
+        showMascotOnCard: true,
+        tilted: true,
+      },
+      {
+        uid: 'demo::d2',
+        numLabel: '#317',
+        runId: 'demo',
+        conversationId: null,
+        nodeId: 'd2',
+        sessionTitle: '软件工厂实景演练',
+        kindBadge: '取证巡检',
+        title: '渲染 3D 羊毛毡小怪兽悬浮物理舞台',
+        subtitle: 'Lens 举起单反咔嚓录制真实交互画面...',
+        filePath: null,
+        column: 'proving',
+        botKey: 'lens',
+        progressPct: 86,
+        barColor: '#3b82f6',
+        elapsedText: '4.6s',
+        failed: false,
+        actions: [],
+        showMascotOnCard: true,
+        tilted: false,
+      },
+      {
+        uid: 'demo::d3',
+        numLabel: '#316',
+        runId: 'demo',
+        conversationId: null,
+        nodeId: 'd3',
+        sessionTitle: '软件工厂实景演练',
+        kindBadge: '校验测试',
+        title: '注入跨列 FLIP 护送与盖章粒子引擎',
+        subtitle: 'Poke 正戴着头盔疯狂撞击测试边界稳定性！',
+        filePath: null,
+        column: 'proving',
+        botKey: 'poke',
+        progressPct: 91,
+        barColor: '#db2777',
+        elapsedText: '5.2s',
+        failed: false,
+        actions: [],
+        showMascotOnCard: true,
+        tilted: false,
+      },
+      {
+        uid: 'demo::d0',
+        numLabel: '#315',
+        runId: 'demo',
+        conversationId: null,
+        nodeId: 'd0',
+        sessionTitle: '软件工厂实景演练',
+        kindBadge: '封箱交付',
+        title: '265 个本机 Skill 零 Token 流程解析',
+        subtitle: '全部静态流程图校验通过',
+        filePath: null,
+        column: 'shipped',
+        botKey: 'dock',
+        progressPct: 100,
+        barColor: '#b45309',
+        elapsedText: '1.9s',
+        failed: false,
+        actions: [],
+        showMascotOnCard: false,
+        tilted: false,
+      }
+    );
+  } else {
+    demoCards.push(
+      {
+        uid: 'demo::d1',
+        numLabel: '#318',
+        runId: 'demo',
+        conversationId: null,
+        nodeId: 'd1',
+        sessionTitle: '软件工厂实景演练',
+        kindBadge: s === 3 ? '极速检索' : '封箱交付',
+        title: '拆解多代理协同流水线方案',
+        subtitle: s === 3 ? 'Volt 正在做上线前最后一次全量扫描...' : '全流程闭环验收通过！',
+        filePath: null,
+        column: s === 3 ? 'proving' : 'shipped',
+        botKey: s === 3 ? 'volt' : 'dock',
+        progressPct: s === 3 ? 92 : 100,
+        barColor: '#eab308',
+        elapsedText: '6.1s',
+        failed: false,
+        actions: [],
+        showMascotOnCard: s === 3,
+        tilted: false,
+      },
+      {
+        uid: 'demo::d2',
+        numLabel: '#317',
+        runId: 'demo',
+        conversationId: null,
+        nodeId: 'd2',
+        sessionTitle: '软件工厂实景演练',
+        kindBadge: '封箱交付',
+        title: '渲染 3D 羊毛毡小怪兽悬浮物理舞台',
+        subtitle: 'Proof 实测 60fps 丝滑通过 · 你已点头确认',
+        filePath: null,
+        column: 'shipped',
+        botKey: 'dock',
+        progressPct: 100,
+        barColor: '#65a30d',
+        elapsedText: '5.4s',
+        failed: false,
+        actions: [],
+        showMascotOnCard: false,
+        tilted: false,
+      },
+      {
+        uid: 'demo::d3',
+        numLabel: '#316',
+        runId: 'demo',
+        conversationId: null,
+        nodeId: 'd3',
+        sessionTitle: '软件工厂实景演练',
+        kindBadge: '封箱交付',
+        title: '注入跨列 FLIP 护送与盖章粒子引擎',
+        subtitle: 'Proof 防撞压力测试零异常通过',
+        filePath: null,
+        column: 'shipped',
+        botKey: 'poke',
+        progressPct: 100,
+        barColor: '#db2777',
+        elapsedText: '5.8s',
+        failed: false,
+        actions: [],
+        showMascotOnCard: false,
+        tilted: false,
+      },
+      {
+        uid: 'demo::d0',
+        numLabel: '#315',
+        runId: 'demo',
+        conversationId: null,
+        nodeId: 'd0',
+        sessionTitle: '软件工厂实景演练',
+        kindBadge: '封箱交付',
+        title: '265 个本机 Skill 零 Token 流程解析',
+        subtitle: '全部静态流程图校验通过',
+        filePath: null,
+        column: 'shipped',
+        botKey: 'dock',
+        progressPct: 100,
+        barColor: '#b45309',
+        elapsedText: '1.9s',
+        failed: false,
+        actions: [],
+        showMascotOnCard: false,
+        tilted: false,
+      }
+    );
+  }
+
+  const botStates = new Map<BotDef['key'], { working: boolean; task: string; pct: number }>();
+  for (const b of BOT_DEFS) {
+    botStates.set(b.key, { working: false, task: b.role, pct: 0 });
+  }
+  for (const c of demoCards) {
+    if (c.showMascotOnCard) {
+      botStates.set(c.botKey, { working: true, task: c.title, pct: c.progressPct });
+    }
+  }
+  if (s === 3 || s === 4) {
+    botStates.set('dock', { working: true, task: '护送卡片过列并加盖 SHIPPED 印章', pct: 100 });
+  }
+  lastFactoryCards = demoCards;
+  return { cards: demoCards, botStates, usingAllSessions: false };
+}
+
 function buildFactoryData(): {
   cards: FactoryCard[];
   botStates: Map<BotDef['key'], { working: boolean; task: string; pct: number }>;
   usingAllSessions: boolean;
 } {
+  if (demoStage > 0) {
+    return buildDemoFactoryData();
+  }
   const active = snapshot.activeRun;
   // Strictly respect user's selection: only show all sessions when factoryScope === 'all'!
   const useAll = factoryScope === 'all';
@@ -1331,13 +1657,20 @@ function renderFactoryView(): string {
   const rosterHtml = isNarrow
     ? `
       <div class="bots-strip">
+        <button class="bots-demo-btn ${demoStage > 0 ? 'running' : ''}" id="btn-factory-demo" title="零 Token 实景演练小怪兽飞跃、敲代码、拍照取证与护送盖章">
+          ${demoStage > 0 ? '⏹ 演练中' : '✨ 演练'}
+        </button>
         ${BOT_DEFS.map((b) => {
           const st = botStates.get(b.key)!;
           const isFilt = filterBotKey === b.key;
+          const onBoard = cards.some((c) => c.showMascotOnCard && c.botKey === b.key);
           return `
-            <button class="bot-pill ${st.working ? 'working' : 'idle'} ${isFilt ? 'filtered' : ''}"
+            <button class="bot-pill ${st.working ? 'working' : 'idle'} ${onBoard ? 'on-board' : ''} ${
+              isFilt ? 'filtered' : ''
+            }"
                     data-bot-filter="${b.key}"
-                    title="${escapeHtml(`${b.name} (${b.role}) · ${st.task}`)}">
+                    data-seat-bot="${b.key}"
+                    title="${escapeHtml(`${b.name} (${b.role}) · 点我筛选 / 按住拖我到看板派活`)}">
               <img src="${MASCOT_SPRITES[b.key]}" alt="${b.name}" />
               <span>${b.name}</span>
               ${st.working ? '<span class="pulse-dot" style="color:#10b981;"></span>' : ''}
@@ -1349,18 +1682,26 @@ function renderFactoryView(): string {
     : `
       <aside class="bots-roster">
         <div class="bots-roster-head">
-          <span>BOTS</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            <span>BOTS</span>
+            <button class="bots-demo-btn ${demoStage > 0 ? 'running' : ''}" id="btn-factory-demo" title="零 Token 实景演练小怪兽跨工位飞跃、敲代码、拍照取证与护送盖章">
+              ${demoStage > 0 ? '⏹ 停止' : '✨ 演练'}
+            </button>
+          </span>
           <span class="bots-working-count">工作中 ${workingCount}</span>
         </div>
         <div class="bots-list">
           ${BOT_DEFS.map((b) => {
             const st = botStates.get(b.key)!;
             const isFilt = filterBotKey === b.key;
+            const onBoard = cards.some((c) => c.showMascotOnCard && c.botKey === b.key);
             return `
-              <div class="bot-row ${st.working ? 'working' : 'idle'} ${isFilt ? 'filtered' : ''}"
+              <div class="bot-row ${st.working ? 'working' : 'idle'} ${onBoard ? 'on-board' : ''} ${
+                isFilt ? 'filtered' : ''
+              }"
                    data-bot-filter="${b.key}"
-                   title="点击筛选 ${b.name} 负责的任务">
-                <div class="bot-avatar-wrap">
+                   title="点我筛选 · 按住头像拖到看板直接派专职任务">
+                <div class="bot-avatar-wrap" data-seat-bot="${b.key}">
                   <img class="bot-avatar-img" src="${MASCOT_SPRITES[b.key]}" alt="${b.name}" />
                   <span class="bot-online-dot"></span>
                 </div>
@@ -1385,10 +1726,12 @@ function renderFactoryView(): string {
       selectedCardUid === c.uid ||
       (!usingAllSessions && selectedNodeId === c.nodeId && (!replayRunId || replayRunId === c.runId));
     const isExp = expandedNodeId === c.uid;
-    const mascotImg = c.showMascotOnCard
-      ? `<img class="card-mascot ${c.column === 'building' || c.column === 'proving' ? 'active-bob' : ''}" src="${
-          MASCOT_SPRITES[c.botKey]
-        }" alt="${c.botKey}" />`
+    const mascotAnchor = c.showMascotOnCard
+      ? `<span class="card-mascot-anchor"
+               data-anchor-bot="${c.botKey}"
+               data-anchor-uid="${escapeHtml(c.uid)}"
+               data-anchor-title="${escapeHtml(c.title)}"
+               data-anchor-col="${c.column}"></span>`
       : '';
 
     let footerHtml = '';
@@ -1444,11 +1787,13 @@ function renderFactoryView(): string {
         isSel ? 'selected' : ''
       } ${c.failed ? 'failed' : ''}"
            data-fcard-uid="${escapeHtml(c.uid)}"
+           data-fcard-col="${c.column}"
+           data-fcard-bot="${c.botKey}"
            data-fcard-node="${escapeHtml(c.nodeId)}"
            data-fcard-run="${escapeHtml(c.runId)}"
            data-fcard-conv="${escapeHtml(c.conversationId || '')}"
            data-fcard-session="${escapeHtml(c.sessionTitle)}">
-        ${mascotImg}
+        ${mascotAnchor}
         <div class="f-card-top">
           <span class="f-card-top-left">
             <span>${escapeHtml(c.numLabel)}</span>
@@ -1993,17 +2338,30 @@ function render() {
   const shippedToday = snapshot.shippedTodayCount ?? doneCount;
   const searchSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
 
+  const spotBot = BOT_DEFS.find((b) => b.key === spotlightBotKey) || BOT_DEFS[0];
+  const spotChips = BOT_DISPATCH_TEMPLATES[spotBot.key] || [];
   const spotlightHtml = spotlightOpen
     ? `
       <div class="spotlight-backdrop" id="spotlight-backdrop">
         <div class="spotlight-box">
           <div class="spotlight-head">
-            <img src="${MASCOT_SPRITES.chief}" alt="Chief" />
-            <span>Chief 派活中心 · 要让小怪兽做什么？</span>
+            <img src="${MASCOT_SPRITES[spotBot.key]}" alt="${spotBot.name}" />
+            <div>
+              <div>${escapeHtml(spotBot.name)} · ${escapeHtml(spotBot.role)}专员待命</div>
+              <div style="font-size:11px;font-weight:500;color:var(--text-secondary);margin-top:1px;">点选快捷指令或输入新任务，小怪兽立刻开工</div>
+            </div>
           </div>
-          <input class="spotlight-input" id="spotlight-input" type="text" placeholder="输入新任务指令，按回车直接派发给当前对话..." value="${escapeHtml(
-            spotlightPrompt
-          )}" />
+          <div class="spotlight-chips">
+            ${spotChips
+              .map(
+                (tpl) =>
+                  `<button class="spotlight-chip" data-spot-tpl="${escapeHtml(tpl)}">${escapeHtml(tpl)}</button>`
+              )
+              .join('')}
+          </div>
+          <input class="spotlight-input" id="spotlight-input" type="text" placeholder="输入要派发给 ${escapeHtml(
+            spotBot.name
+          )} 的任务，按回车立即开工..." value="${escapeHtml(spotlightPrompt)}" />
           <div style="display:flex;justify-content:flex-end;gap:8px;">
             <button class="btn" id="btn-cancel-spotlight">取消</button>
             <button class="btn primary" id="btn-send-spotlight">▶ 立即派发</button>
@@ -2012,6 +2370,9 @@ function render() {
       </div>
     `
     : '';
+
+  // Snapshot card rects BEFORE DOM replacement for smooth cross-column FLIP escort animations
+  const prevCardSnapshots = captureCardRectsBeforeRender();
 
   // Save scroll positions before replacing innerHTML so live polling never jumps scrollbars
   const prevScrolls: Array<{ sel: string; top: number; left: number }> = [];
@@ -2228,6 +2589,7 @@ function render() {
     requestAnimationFrame(() => positionOrb());
   }
   bindEvents(nodes);
+  playCardFlipAndSyncActors(prevCardSnapshots);
 }
 
 function bindEvents(nodes: WorkflowNode[]) {
@@ -2456,10 +2818,26 @@ function bindEvents(nodes: WorkflowNode[]) {
 
   // Spotlight "+ New Task" modal
   document.getElementById('btn-open-spotlight')?.addEventListener('click', () => {
+    spotlightBotKey = 'chief';
     spotlightOpen = true;
     render();
     (document.getElementById('spotlight-input') as HTMLInputElement | null)?.focus();
   });
+  document.querySelectorAll('[data-spot-tpl]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      spotlightPrompt = (chip as HTMLElement).dataset.spotTpl || '';
+      const inp = document.getElementById('spotlight-input') as HTMLInputElement | null;
+      if (inp) {
+        inp.value = spotlightPrompt;
+        inp.focus();
+      }
+    });
+  });
+  document.getElementById('btn-factory-demo')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    toggleFactoryDemo();
+  });
+  bindSeatDragAndHoverEvents();
   document.getElementById('btn-cancel-spotlight')?.addEventListener('click', () => {
     spotlightOpen = false;
     render();
@@ -3143,6 +3521,730 @@ async function init() {
         String(err)
       )}</div></div>`;
     }
+  }
+}
+
+// ============================================================================
+// Interactive 3D Plush Actor Stage Engine (Spring Leaps, FLIP Escort, Poke & Drag)
+// ============================================================================
+
+interface CardRectSnapshot {
+  col: string;
+  bot: BotDef['key'];
+  rect: DOMRect;
+}
+
+interface PlushActorState {
+  key: BotDef['key'];
+  el: HTMLDivElement;
+  innerEl: HTMLDivElement;
+  bubbleEl: HTMLDivElement;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  leapDist: number;
+  visible: boolean;
+  onBoard: boolean;
+  returningUntil: number;
+  escortUid: string | null;
+  escortUntil: number;
+  cardUid: string | null;
+  cardTitle: string;
+  pokeCount: number;
+  happyUntil: number;
+  bubbleText: string;
+  bubbleUntil: number;
+  hovered: boolean;
+  nextParticleAt: number;
+}
+
+let actorStageEl: HTMLDivElement | null = null;
+const plushActors = new Map<BotDef['key'], PlushActorState>();
+let actorRafId: number | null = null;
+let draggingBotKey: BotDef['key'] | null = null;
+let dragMoved = false;
+let dragPointerStartX = 0;
+let dragPointerStartY = 0;
+let pointerClientX = -999;
+let pointerClientY = -999;
+let suppressNextFilterClick = false;
+
+const ROLE_PARTICLES: Record<BotDef['key'], string[]> = {
+  chief: ['👑', '✦', '✨'],
+  rivet: ['</>', '✦', '✨', '{ }'],
+  brick: ['✦', '⚡', '🔨'],
+  stack: ['🔩', '✦', '⚙️'],
+  volt: ['⚡', '💡', '✦'],
+  lens: ['📸', '✨', '✦'],
+  poke: ['💥', '⛑️', '✦'],
+  dock: ['📦', '🎉', '💚'],
+};
+
+function ensureActorStage(): HTMLDivElement {
+  if (actorStageEl) return actorStageEl;
+  const stage = document.createElement('div');
+  stage.id = 'actor-stage';
+  stage.className = 'stage-hidden';
+  document.body.appendChild(stage);
+  actorStageEl = stage;
+
+  BOT_DEFS.forEach((b, idx) => {
+    const el = document.createElement('div');
+    el.className = 'plush-actor';
+    el.style.opacity = '0';
+    el.style.pointerEvents = 'none';
+
+    const bubbleEl = document.createElement('div');
+    bubbleEl.className = 'plush-bubble';
+
+    const innerEl = document.createElement('div');
+    innerEl.className = `plush-actor-inner choreo-${b.key}`;
+    innerEl.innerHTML = `<img class="plush-actor-sprite" src="${MASCOT_SPRITES[b.key]}" alt="${b.name}" draggable="false" />`;
+
+    const moodEl = document.createElement('span');
+    moodEl.className = 'plush-mood-tag';
+    moodEl.textContent = '^ ◡ ^';
+
+    el.appendChild(bubbleEl);
+    el.appendChild(innerEl);
+    el.appendChild(moodEl);
+    stage.appendChild(el);
+
+    const st: PlushActorState = {
+      key: b.key,
+      el,
+      innerEl,
+      bubbleEl,
+      x: 52,
+      y: 120 + idx * 54,
+      vx: 0,
+      vy: 0,
+      startX: 52,
+      startY: 120 + idx * 54,
+      targetX: 52,
+      targetY: 120 + idx * 54,
+      leapDist: 0,
+      visible: false,
+      onBoard: false,
+      returningUntil: 0,
+      escortUid: null,
+      escortUntil: 0,
+      cardUid: null,
+      cardTitle: '',
+      pokeCount: 0,
+      happyUntil: 0,
+      bubbleText: '',
+      bubbleUntil: 0,
+      hovered: false,
+      nextParticleAt: Date.now() + 800 + idx * 280,
+    };
+    plushActors.set(b.key, st);
+
+    el.addEventListener('pointerenter', () => {
+      st.hovered = true;
+      const line = st.cardTitle
+        ? BOT_WORK_LINES[b.key](st.cardTitle.slice(0, 22))
+        : `${b.name} (${b.role}) · 点我互动 / 拖我派活！`;
+      setActorBubble(b.key, line, 2600);
+      wakeActorLoop();
+    });
+
+    el.addEventListener('pointerleave', () => {
+      st.hovered = false;
+      wakeActorLoop();
+    });
+
+    el.addEventListener('pointerdown', (ev) => {
+      ev.stopPropagation();
+      ev.preventDefault();
+      beginBotPointerInteraction(b.key, ev.clientX, ev.clientY, false);
+    });
+  });
+
+  window.addEventListener(
+    'pointermove',
+    (ev) => {
+      pointerClientX = ev.clientX;
+      pointerClientY = ev.clientY;
+      if (!draggingBotKey) return;
+      const st = plushActors.get(draggingBotKey);
+      if (!st) return;
+      const dx = ev.clientX - dragPointerStartX;
+      const dy = ev.clientY - dragPointerStartY;
+      if (!dragMoved && Math.hypot(dx, dy) > 6) {
+        dragMoved = true;
+        st.el.classList.add('dragging');
+        setActorBubble(
+          draggingBotKey,
+          canSendMessage
+            ? '松手丢到看板给我派专职任务，或丢到卡片上巡检！'
+            : '松手丢到任意卡片上让我帮你盯紧它！',
+          4000
+        );
+      }
+      if (dragMoved) {
+        st.targetX = ev.clientX;
+        st.targetY = ev.clientY;
+        updateDragDropHighlights(ev.clientX, ev.clientY);
+        wakeActorLoop();
+      }
+    },
+    { passive: true }
+  );
+
+  window.addEventListener('pointerup', (ev) => {
+    if (!draggingBotKey) return;
+    const key = draggingBotKey;
+    const wasDragged = dragMoved;
+    draggingBotKey = null;
+    dragMoved = false;
+    clearDragDropHighlights();
+    const st = plushActors.get(key);
+    if (st) st.el.classList.remove('dragging');
+
+    if (!wasDragged) {
+      pokeBotActor(key);
+    } else {
+      suppressNextFilterClick = true;
+      setTimeout(() => {
+        suppressNextFilterClick = false;
+      }, 120);
+      handleBotDropAt(key, ev.clientX, ev.clientY);
+    }
+    wakeActorLoop();
+  });
+
+  return stage;
+}
+
+function setActorBubble(key: BotDef['key'], text: string, durationMs = 2400) {
+  const st = plushActors.get(key);
+  if (!st) return;
+  st.bubbleText = text;
+  st.bubbleUntil = Date.now() + durationMs;
+  st.bubbleEl.textContent = text;
+  st.bubbleEl.classList.add('visible');
+}
+
+function spawnParticles(x: number, y: number, symbols: string[], count = 6, spread = 46) {
+  const stage = ensureActorStage();
+  for (let i = 0; i < count; i++) {
+    const p = document.createElement('span');
+    p.className = 'fx-particle';
+    p.textContent = symbols[i % symbols.length];
+    p.style.left = `${x + (Math.random() - 0.5) * 16}px`;
+    p.style.top = `${y + (Math.random() - 0.5) * 12}px`;
+    const angle = -Math.PI / 2 + (Math.random() - 0.5) * 2.1;
+    const dist = 22 + Math.random() * spread;
+    p.style.setProperty('--tx', `${Math.round(Math.cos(angle) * dist)}px`);
+    p.style.setProperty('--ty', `${Math.round(Math.sin(angle) * dist - 14)}px`);
+    p.style.setProperty('--rot', `${Math.round((Math.random() - 0.5) * 70)}deg`);
+    stage.appendChild(p);
+    setTimeout(() => p.remove(), 920);
+  }
+}
+
+function triggerJellySquish(st: PlushActorState) {
+  st.innerEl.classList.remove('squishing');
+  void st.innerEl.offsetWidth;
+  st.innerEl.classList.add('squishing');
+  setTimeout(() => st.innerEl.classList.remove('squishing'), 500);
+}
+
+function pokeBotActor(key: BotDef['key']) {
+  const st = plushActors.get(key);
+  if (!st) return;
+  if (!st.onBoard) {
+    const seatRect = getSeatRect(key);
+    if (seatRect) {
+      st.x = seatRect.left + seatRect.width / 2;
+      st.y = seatRect.top + seatRect.height / 2;
+      st.targetX = st.x;
+      st.targetY = st.y;
+    }
+    st.returningUntil = Date.now() + 2400;
+    st.visible = true;
+  }
+  st.pokeCount += 1;
+  st.happyUntil = Date.now() + 2200;
+  triggerJellySquish(st);
+  spawnParticles(st.x, st.y - 12, ['💛', '✨', '⭐', '🎵', '✦'], 6, 44);
+  const lines = BOT_POKE_LINES[key] || ['嗷呜~ 收到鼓励！✨'];
+  const line = lines[(st.pokeCount - 1) % lines.length];
+  setActorBubble(key, line, 2400);
+  wakeActorLoop();
+
+  if (st.cardUid) {
+    selectedCardUid = st.cardUid;
+    expandedNodeId = st.cardUid;
+    render();
+  }
+}
+
+function beginBotPointerInteraction(
+  key: BotDef['key'],
+  clientX: number,
+  clientY: number,
+  fromSeat: boolean
+) {
+  ensureActorStage();
+  const st = plushActors.get(key);
+  if (!st) return;
+  draggingBotKey = key;
+  dragMoved = false;
+  dragPointerStartX = clientX;
+  dragPointerStartY = clientY;
+  if (fromSeat && !st.onBoard) {
+    const seatRect = getSeatRect(key);
+    if (seatRect) {
+      st.x = seatRect.left + seatRect.width / 2;
+      st.y = seatRect.top + seatRect.height / 2;
+      st.targetX = st.x;
+      st.targetY = st.y;
+    }
+  }
+  wakeActorLoop();
+}
+
+function clearDragDropHighlights() {
+  document
+    .querySelectorAll('.f-card.drop-hover, .new-task-card.drop-hover, .kanban-col.drop-hover')
+    .forEach((el) => el.classList.remove('drop-hover'));
+}
+
+function updateDragDropHighlights(cx: number, cy: number) {
+  clearDragDropHighlights();
+  const hit = document.elementFromPoint(cx, cy) as HTMLElement | null;
+  if (!hit) return;
+  const card = hit.closest('.f-card');
+  if (card) {
+    card.classList.add('drop-hover');
+    return;
+  }
+  const newBtn = hit.closest('.new-task-card');
+  if (newBtn) {
+    newBtn.classList.add('drop-hover');
+    return;
+  }
+  const col = hit.closest('.kanban-col');
+  if (col) col.classList.add('drop-hover');
+}
+
+function handleBotDropAt(key: BotDef['key'], cx: number, cy: number) {
+  const st = plushActors.get(key);
+  const botMeta = BOT_DEFS.find((b) => b.key === key) || BOT_DEFS[0];
+  const hit = document.elementFromPoint(cx, cy) as HTMLElement | null;
+  const cardEl = hit?.closest('.f-card') as HTMLElement | null;
+
+  if (cardEl) {
+    const uid = cardEl.dataset.fcardUid || null;
+    const matched = lastFactoryCards.find((c) => c.uid === uid);
+    if (uid && matched) {
+      selectedCardUid = uid;
+      expandedNodeId = uid;
+      if (st) {
+        st.escortUid = uid;
+        st.escortUntil = Date.now() + 2400;
+        st.happyUntil = Date.now() + 2200;
+      }
+      spawnParticles(cx, cy - 10, ROLE_PARTICLES[key], 7, 48);
+      setActorBubble(key, `${botMeta.name} 已就位！帮你拆看「${matched.title.slice(0, 18)}」`, 2800);
+      render();
+      return;
+    }
+  }
+
+  const droppedOnBoard = Boolean(hit?.closest('.new-task-card, .kanban-col, .kanban-scroll'));
+  if (droppedOnBoard) {
+    if (canSendMessage) {
+      spotlightBotKey = key;
+      spotlightPrompt = BOT_DISPATCH_TEMPLATES[key]?.[0] || '';
+      spotlightOpen = true;
+      spawnParticles(cx, cy - 10, ['✨', '🚀', '✦'], 6, 40);
+      render();
+      const inp = document.getElementById('spotlight-input') as HTMLInputElement | null;
+      if (inp) {
+        inp.focus();
+        inp.select();
+      }
+      return;
+    } else {
+      showToast(`在任意具体对话侧边栏中拖拽 ${botMeta.name}，即可直接向该对话派发专职任务！`);
+    }
+  }
+
+  if (st && !st.onBoard) {
+    st.returningUntil = Date.now() + 520;
+  }
+}
+
+function getSeatRect(key: BotDef['key']): DOMRect | null {
+  const el = document.querySelector(`[data-seat-bot="${key}"]`) as HTMLElement | null;
+  if (!el) return null;
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 ? r : null;
+}
+
+function captureCardRectsBeforeRender(): Map<string, CardRectSnapshot> {
+  const map = new Map<string, CardRectSnapshot>();
+  if (appMode !== 'factory') return map;
+  document.querySelectorAll('.f-card[data-fcard-uid]').forEach((el) => {
+    const h = el as HTMLElement;
+    const uid = h.dataset.fcardUid || '';
+    const col = h.dataset.fcardCol || '';
+    const bot = (h.dataset.fcardBot as BotDef['key']) || 'brick';
+    if (uid) {
+      map.set(uid, { col, bot, rect: h.getBoundingClientRect() });
+    }
+  });
+  return map;
+}
+
+function playCardFlipAndSyncActors(prevMap: Map<string, CardRectSnapshot>) {
+  ensureActorStage();
+  if (appMode !== 'factory' || historyOpen || spotlightOpen || skillPickerOpen) {
+    actorStageEl?.classList.add('stage-hidden');
+    return;
+  }
+  actorStageEl?.classList.remove('stage-hidden');
+
+  // Bind passive scroll tracking on Kanban containers so perched plush mascots stay locked to cards
+  document.querySelectorAll('.kanban-cards, .kanban-scroll, .bots-list').forEach((sc) => {
+    sc.addEventListener('scroll', () => wakeActorLoop(), { passive: true });
+  });
+
+  if (prevMap.size > 0) {
+    document.querySelectorAll('.f-card[data-fcard-uid]').forEach((el) => {
+      const h = el as HTMLElement;
+      const uid = h.dataset.fcardUid || '';
+      const newCol = h.dataset.fcardCol || '';
+      const prev = prevMap.get(uid);
+      if (!prev || prev.col === newCol) return;
+
+      const nextRect = h.getBoundingClientRect();
+      const dx = prev.rect.left - nextRect.left;
+      const dy = prev.rect.top - nextRect.top;
+      if (Math.hypot(dx, dy) > 14 && typeof h.animate === 'function') {
+        h.style.zIndex = '18';
+        const anim = h.animate(
+          [
+            {
+              transform: `translate(${dx}px, ${dy}px) rotate(-5.5deg) scale(1.03)`,
+              boxShadow: '0 18px 34px rgba(15, 23, 42, 0.18)',
+            },
+            {
+              transform: 'translate(0px, -4px) rotate(1.5deg) scale(1.01)',
+              offset: 0.72,
+            },
+            {
+              transform: 'translate(0px, 0px) rotate(0deg) scale(1)',
+              boxShadow: '0 2px 7px rgba(15, 23, 42, 0.04)',
+            },
+          ],
+          { duration: 540, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+        );
+        anim.onfinish = () => {
+          h.style.zIndex = '';
+        };
+      }
+
+      if (newCol === 'shipped') {
+        const stamp = h.querySelector('.shipped-stamp');
+        if (stamp) stamp.classList.add('slam-in');
+        const cx = nextRect.right - 34;
+        const cy = nextRect.top + 26;
+        setTimeout(() => {
+          spawnParticles(cx, cy, ['🎉', '💚', '✦', '⭐', '✨'], 10, 58);
+        }, 240);
+
+        // Have Dock (or the card's previous bot) escort the card into Shipped and cheer!
+        const escortKey: BotDef['key'] = plushActors.get('dock')?.onBoard ? prev.bot : 'dock';
+        const actor = plushActors.get(escortKey);
+        if (actor) {
+          actor.escortUid = uid;
+          actor.escortUntil = Date.now() + 1900;
+          actor.happyUntil = Date.now() + 2100;
+          if (!actor.visible) {
+            actor.x = prev.rect.right - 22;
+            actor.y = prev.rect.top + 20;
+          }
+          setActorBubble(escortKey, '验收通过！盖章 SHIPPED 📦✨', 2000);
+        }
+      }
+    });
+  }
+
+  wakeActorLoop();
+}
+
+function bindSeatDragAndHoverEvents() {
+  document.querySelectorAll('[data-bot-filter]').forEach((row) => {
+    row.addEventListener(
+      'click',
+      (ev) => {
+        if (suppressNextFilterClick) {
+          ev.stopImmediatePropagation();
+          ev.preventDefault();
+        }
+      },
+      true
+    );
+  });
+
+  document.querySelectorAll('[data-seat-bot]').forEach((seatEl) => {
+    const key = (seatEl as HTMLElement).dataset.seatBot as BotDef['key'] | undefined;
+    if (!key) return;
+    seatEl.addEventListener('pointerdown', (ev) => {
+      const pe = ev as PointerEvent;
+      if (pe.button !== 0) return;
+      ev.stopPropagation();
+      beginBotPointerInteraction(key, pe.clientX, pe.clientY, true);
+    });
+  });
+}
+
+function toggleFactoryDemo() {
+  demoTimers.forEach((t) => clearTimeout(t));
+  demoTimers = [];
+  if (demoStage > 0) {
+    demoStage = 0;
+    render();
+    return;
+  }
+  appMode = 'factory';
+  filterBotKey = null;
+  demoStage = 1;
+  render();
+  setActorBubble('chief', '开工演练！把任务派给 Rivet 和 Brick 👑', 2000);
+
+  demoTimers.push(
+    setTimeout(() => {
+      if (demoStage === 0) return;
+      demoStage = 2;
+      render();
+      setActorBubble('lens', '咔嚓📸 正在录制真实界面验证证据！', 2100);
+      setActorBubble('poke', '防撞头盔压力测试中 ⛑️', 2000);
+    }, 2300),
+    setTimeout(() => {
+      if (demoStage === 0) return;
+      demoStage = 3;
+      render();
+    }, 4600),
+    setTimeout(() => {
+      if (demoStage === 0) return;
+      demoStage = 4;
+      render();
+    }, 6600),
+    setTimeout(() => {
+      demoStage = 0;
+      demoTimers = [];
+      render();
+      showToast('✨ 演练完成！已切回你的实时工厂数据（随时可戳或拖拽小怪兽互动）');
+    }, 8100)
+  );
+}
+
+function wakeActorLoop() {
+  if (actorRafId !== null) return;
+  actorRafId = requestAnimationFrame(stepActorPhysics);
+}
+
+function stepActorPhysics() {
+  actorRafId = null;
+  if (!actorStageEl || appMode !== 'factory' || historyOpen || spotlightOpen || skillPickerOpen) {
+    actorStageEl?.classList.add('stage-hidden');
+    return;
+  }
+  actorStageEl.classList.remove('stage-hidden');
+
+  const now = Date.now();
+  const boardEl = document.querySelector('.kanban-scroll') as HTMLElement | null;
+  const boardRect = boardEl ? boardEl.getBoundingClientRect() : null;
+
+  // Map active anchors on cards by botKey
+  const anchorByBot = new Map<
+    BotDef['key'],
+    { x: number; y: number; uid: string; title: string; clipped: boolean }
+  >();
+  document.querySelectorAll('.card-mascot-anchor[data-anchor-bot]').forEach((el) => {
+    const h = el as HTMLElement;
+    const bKey = h.dataset.anchorBot as BotDef['key'];
+    if (!bKey || anchorByBot.has(bKey)) return;
+    const r = h.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return;
+    const clipped = boardRect
+      ? r.top < boardRect.top + 18 ||
+        r.bottom > boardRect.bottom + 8 ||
+        r.right < boardRect.left + 10 ||
+        r.left > boardRect.right - 10
+      : false;
+    anchorByBot.set(bKey, {
+      x: r.left,
+      y: r.top,
+      uid: h.dataset.anchorUid || '',
+      title: h.dataset.anchorTitle || '',
+      clipped,
+    });
+  });
+
+  let keepRunning = false;
+
+  for (const st of plushActors.values()) {
+    const isDragged = draggingBotKey === st.key && dragMoved;
+    const seatRect = getSeatRect(st.key);
+    const seatX = seatRect ? seatRect.left + seatRect.width / 2 : 48;
+    const seatY = seatRect ? seatRect.top + seatRect.height / 2 : 120;
+
+    if (st.escortUid && now >= st.escortUntil) {
+      st.escortUid = null;
+      if (!anchorByBot.has(st.key)) {
+        st.returningUntil = now + 560;
+      }
+    }
+
+    let desiredOnBoard = false;
+    let nextTargetX = seatX;
+    let nextTargetY = seatY;
+    let clippedOut = false;
+
+    if (isDragged) {
+      desiredOnBoard = true;
+      nextTargetX = st.targetX;
+      nextTargetY = st.targetY;
+    } else if (st.escortUid && now < st.escortUntil) {
+      const cardEl = document.querySelector(
+        `.f-card[data-fcard-uid="${CSS.escape(st.escortUid)}"]`
+      ) as HTMLElement | null;
+      if (cardEl) {
+        const cr = cardEl.getBoundingClientRect();
+        desiredOnBoard = true;
+        nextTargetX = cr.right - 22;
+        nextTargetY = cr.top + 22;
+        st.cardUid = st.escortUid;
+      }
+    } else if (anchorByBot.has(st.key)) {
+      const anc = anchorByBot.get(st.key)!;
+      desiredOnBoard = true;
+      nextTargetX = anc.x;
+      nextTargetY = anc.y;
+      st.cardUid = anc.uid;
+      st.cardTitle = anc.title;
+      clippedOut = anc.clipped;
+    } else {
+      st.cardUid = null;
+      st.cardTitle = '';
+    }
+
+    // Transition from seat -> board: initialize at seat for parabolic leap!
+    if (desiredOnBoard && !st.onBoard) {
+      st.onBoard = true;
+      st.visible = true;
+      st.x = seatX;
+      st.y = seatY;
+      st.startX = seatX;
+      st.startY = seatY;
+      st.leapDist = Math.hypot(nextTargetX - seatX, nextTargetY - seatY);
+    } else if (!desiredOnBoard && st.onBoard) {
+      st.onBoard = false;
+      st.returningUntil = now + 540;
+      st.startX = st.x;
+      st.startY = st.y;
+      st.leapDist = Math.hypot(seatX - st.x, seatY - st.y);
+    }
+
+    if (!isDragged) {
+      const jumpDelta = Math.hypot(nextTargetX - st.targetX, nextTargetY - st.targetY);
+      if (jumpDelta > 45) {
+        st.startX = st.x;
+        st.startY = st.y;
+        st.leapDist = Math.hypot(nextTargetX - st.x, nextTargetY - st.y);
+      }
+      st.targetX = nextTargetX;
+      st.targetY = nextTargetY;
+    }
+
+    const isReturning = !st.onBoard && now < st.returningUntil;
+    const shouldShow = (st.onBoard && !clippedOut) || isReturning || isDragged;
+
+    if (!shouldShow && !st.visible) {
+      st.x = seatX;
+      st.y = seatY;
+      continue;
+    }
+
+    // Critically damped spring step with snappy drag responsiveness
+    const stiffness = isDragged ? 0.36 : 0.16;
+    const damping = isDragged ? 0.62 : 0.72;
+    const ax = (st.targetX - st.x) * stiffness;
+    const ay = (st.targetY - st.y) * stiffness;
+    st.vx = (st.vx + ax) * damping;
+    st.vy = (st.vy + ay) * damping;
+    st.x += st.vx;
+    st.y += st.vy;
+
+    const remDist = Math.hypot(st.targetX - st.x, st.targetY - st.y);
+    const speed = Math.hypot(st.vx, st.vy);
+
+    // Parabolic upward arc when leaping across columns / from BOTS roster
+    let arcY = 0;
+    if (!isDragged && st.leapDist > 60 && remDist > 4) {
+      const prog = Math.min(1, Math.max(0, 1 - remDist / st.leapDist));
+      arcY = -Math.sin(prog * Math.PI) * Math.min(54, st.leapDist * 0.22);
+    }
+
+    // Subtle cursor gaze lean + velocity tilt
+    const mouseDist = Math.hypot(pointerClientX - st.x, pointerClientY - st.y);
+    const gazeTilt =
+      !isDragged && mouseDist < 150
+        ? Math.max(-6, Math.min(6, (pointerClientX - st.x) * 0.045))
+        : 0;
+    const velTilt = Math.max(-24, Math.min(24, st.vx * (isDragged ? 1.35 : 0.85)));
+    const settled = !isDragged && remDist < 2.2 && speed < 0.35;
+
+    if (settled) {
+      st.x = st.targetX;
+      st.y = st.targetY;
+      st.vx = 0;
+      st.vy = 0;
+      st.leapDist = 0;
+    }
+
+    st.visible = shouldShow;
+    st.el.style.opacity = shouldShow ? '1' : '0';
+    st.el.style.pointerEvents = shouldShow && (st.onBoard || isReturning) ? 'auto' : 'none';
+    st.el.style.transform = `translate3d(${st.x.toFixed(1)}px, ${(st.y + arcY).toFixed(
+      1
+    )}px, 0) rotate(${(velTilt + gazeTilt).toFixed(1)}deg)`;
+
+    st.bubbleEl.classList.toggle('align-left', st.x < 125);
+    st.bubbleEl.classList.toggle('align-right', st.x > window.innerWidth - 125);
+
+    st.el.classList.toggle('settled', settled && st.onBoard);
+    st.el.classList.toggle('happy', now < st.happyUntil);
+
+    if (st.bubbleUntil > 0 && now >= st.bubbleUntil && !st.hovered && !isDragged) {
+      st.bubbleUntil = 0;
+      st.bubbleEl.classList.remove('visible');
+    }
+
+    // Emit gentle role-specific work particles while actively working on a card
+    if (settled && st.onBoard && !isDragged && now >= st.nextParticleAt) {
+      st.nextParticleAt = now + 1500 + Math.random() * 1100;
+      spawnParticles(st.x - 10, st.y - 16, ROLE_PARTICLES[st.key], 1, 26);
+    }
+
+    if (shouldShow || !settled || now < st.bubbleUntil || now < st.happyUntil) {
+      keepRunning = true;
+    }
+  }
+
+  if (keepRunning) {
+    actorRafId = requestAnimationFrame(stepActorPhysics);
   }
 }
 
