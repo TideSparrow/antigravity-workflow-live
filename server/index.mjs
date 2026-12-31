@@ -61,6 +61,19 @@ function getSnapshot({ runId, conversationId, preferUserFocused = false } = {}) 
   }
 
   const titlesMap = state.conversationTitles || {};
+  const projMap = state.projectNames || {};
+  const globalConvs = Array.isArray(state.globalConversations) ? state.globalConversations : [];
+  const globalById = new Map(globalConvs.map((c) => [c.id, c]));
+
+  const resolveProjectName = (convId) => {
+    if (!convId) return '';
+    if (projMap[`conv:${convId}`]) return projMap[`conv:${convId}`];
+    const gc = globalById.get(convId);
+    if (!gc || !gc.projectId || gc.projectId === 'outside-of-project') return '独立对话';
+    if (projMap[gc.projectId]) return projMap[gc.projectId];
+    return `项目 ${gc.projectId.slice(0, 4)}`;
+  };
+
   const resolveConvTitle = (r) => {
     const mapped = (r.conversationId && titlesMap[r.conversationId]) || titlesMap[r.id];
     if (mapped) return mapped;
@@ -93,10 +106,12 @@ function getSnapshot({ runId, conversationId, preferUserFocused = false } = {}) 
       if (doneNodes > 0) shippedTodayCount += doneNodes;
       else if (r.status === 'done' && (r.traces || []).length > 0) shippedTodayCount += 1;
     }
-    if (factoryRuns.length < 10 && ((r.nodes || []).length > 0 || (r.traces || []).length > 0)) {
+    if (factoryRuns.length < 14 && ((r.nodes || []).length > 0 || (r.traces || []).length > 0)) {
+      const pName = resolveProjectName(r.conversationId || r.id);
       factoryRuns.push({
         id: r.id,
         conversationId: r.conversationId || null,
+        projectName: pName,
         title: r.title,
         conversationTitle: resolveConvTitle(r),
         status: r.status,
@@ -107,11 +122,55 @@ function getSnapshot({ runId, conversationId, preferUserFocused = false } = {}) 
     }
   }
 
+  // Merge all global conversations (even ones without a workflow run yet!) so user can browse all projects & sessions
+  const runSummaryList = runs.map((r) => {
+    const runningNode = (r.nodes || []).find((n) => n.status === 'running');
+    const runningTrace = (r.traces || []).find((t) => t.status === 'running');
+    const cid = r.conversationId || null;
+    return {
+      id: r.id,
+      conversationId: cid,
+      projectName: resolveProjectName(cid || r.id),
+      title: r.title,
+      conversationTitle: resolveConvTitle(r),
+      currentStepTitle: runningNode?.title || runningTrace?.label || runningTrace?.tool || '',
+      status: r.status,
+      source: r.source,
+      nodeCount: (r.nodes || []).length,
+      doneCount: (r.nodes || []).filter((n) => n.status === 'done' || n.status === 'skipped').length,
+      traceCount: (r.traces || []).length,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+    };
+  });
+
+  const coveredConvIds = new Set(runSummaryList.map((r) => r.conversationId || r.id));
+  for (const gc of globalConvs) {
+    if (coveredConvIds.has(gc.id)) continue;
+    const isRunning = gc.runState === 'RUN_STATE_RUNNING';
+    runSummaryList.push({
+      id: `conv:${gc.id}`,
+      conversationId: gc.id,
+      projectName: resolveProjectName(gc.id),
+      title: gc.title,
+      conversationTitle: gc.title,
+      currentStepTitle: '',
+      status: isRunning ? 'running' : 'idle',
+      source: 'global',
+      nodeCount: 0,
+      doneCount: 0,
+      traceCount: 0,
+      createdAt: gc.updateTime,
+      updatedAt: gc.updateTime,
+    });
+  }
+
   return {
     activeRunId: selectedId,
     activeRun: activeRun
       ? {
           ...activeRun,
+          projectName: resolveProjectName(activeRun.conversationId || activeRun.id),
           conversationTitle: resolveConvTitle(activeRun),
         }
       : null,
@@ -119,24 +178,7 @@ function getSnapshot({ runId, conversationId, preferUserFocused = false } = {}) 
     lastUserConversationId: state.lastUserConversationId || null,
     shippedTodayCount,
     factoryRuns,
-    runs: runs.map((r) => {
-      const runningNode = (r.nodes || []).find((n) => n.status === 'running');
-      const runningTrace = (r.traces || []).find((t) => t.status === 'running');
-      return {
-        id: r.id,
-        conversationId: r.conversationId || null,
-        title: r.title,
-        conversationTitle: resolveConvTitle(r),
-        currentStepTitle: runningNode?.title || runningTrace?.label || runningTrace?.tool || '',
-        status: r.status,
-        source: r.source,
-        nodeCount: (r.nodes || []).length,
-        doneCount: (r.nodes || []).filter((n) => n.status === 'done' || n.status === 'skipped').length,
-        traceCount: (r.traces || []).length,
-        createdAt: r.createdAt,
-        updatedAt: r.updatedAt,
-      };
-    }),
+    runs: runSummaryList,
     serverTime: Date.now(),
   };
 }

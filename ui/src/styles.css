@@ -2215,13 +2215,25 @@ html, body {
   font-size: 11px;
   color: var(--text-tertiary);
   font-variant-numeric: tabular-nums;
+  min-width: 0;
+}
+
+.f-card-top-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .f-card-session {
-  max-width: 130px;
+  flex: 1;
+  min-width: 0;
+  max-width: 120px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  text-align: right;
   font-size: 10.5px;
   padding: 1px 6px;
   border-radius: 4px;
@@ -2258,6 +2270,8 @@ html, body {
   font-weight: 700;
   background: rgba(99, 102, 241, 0.1);
   color: #4f46e5;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 [data-theme="dark"] .f-card-kind {
@@ -2307,6 +2321,7 @@ html, body {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  min-width: 0;
 }
 
 .proof-tag {
@@ -2319,6 +2334,10 @@ html, body {
   color: #059669;
   font-size: 10.5px;
   font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 [data-theme="dark"] .proof-tag {

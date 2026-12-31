@@ -28,6 +28,8 @@ export function readState(dataDir) {
         lastConversationId: null,
         sessionLatestRun: {},
         conversationTitles: {},
+        projectNames: {},
+        globalConversations: [],
         runs: [],
       };
     }
@@ -40,6 +42,8 @@ export function readState(dataDir) {
         lastConversationId: null,
         sessionLatestRun: {},
         conversationTitles: {},
+        projectNames: {},
+        globalConversations: [],
         runs: [],
       };
     }
@@ -48,6 +52,12 @@ export function readState(dataDir) {
     }
     if (!parsed.conversationTitles || typeof parsed.conversationTitles !== 'object') {
       parsed.conversationTitles = {};
+    }
+    if (!parsed.projectNames || typeof parsed.projectNames !== 'object') {
+      parsed.projectNames = {};
+    }
+    if (!Array.isArray(parsed.globalConversations)) {
+      parsed.globalConversations = [];
     }
     return parsed;
   } catch {

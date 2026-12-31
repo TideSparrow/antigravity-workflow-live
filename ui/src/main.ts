@@ -58,6 +58,7 @@ interface WorkflowRun {
 interface RunSummary {
   id: string;
   conversationId?: string | null;
+  projectName?: string;
   title: string;
   conversationTitle?: string;
   currentStepTitle?: string;
@@ -73,6 +74,7 @@ interface RunSummary {
 interface FactoryRunItem {
   id: string;
   conversationId?: string | null;
+  projectName?: string;
   title: string;
   conversationTitle?: string;
   status: string;
@@ -141,8 +143,9 @@ let userPickedView = false;
 let historyOpen = false;
 let moreMenuOpen = false;
 let historyQuery = '';
+let historyProjectFilter = 'all';
 let factoryQuery = '';
-let factoryScope: 'auto' | 'all' | 'current' = 'auto';
+let factoryScope: 'all' | 'current' = 'current';
 let filterBotKey: string | null = null;
 let themeOverride: 'light' | 'dark' | null = null;
 let hostTheme: 'light' | 'dark' = 'light';
@@ -513,16 +516,38 @@ function renderNodeStatusMeta(n: WorkflowNode): string {
 
 function renderHistoryContent(activeRunId: string | null): string {
   const q = historyQuery.trim().toLowerCase();
+
+  // Deduplicate by conversationId when viewing global sessions so every conversation appears cleanly with its project
+  const projectsSet = new Set<string>();
+  for (const r of snapshot.runs || []) {
+    if (r.projectName) projectsSet.add(r.projectName);
+  }
+  const projectList = Array.from(projectsSet);
+
   const filtered = (snapshot.runs || []).filter((r) => {
+    if (historyProjectFilter !== 'all' && (r.projectName || '独立对话') !== historyProjectFilter) {
+      return false;
+    }
     if (!q) return true;
     const convName = (r.conversationTitle || '').toLowerCase();
     const wfName = (r.title || '').toLowerCase();
-    return convName.includes(q) || wfName.includes(q);
+    const pName = (r.projectName || '').toLowerCase();
+    return convName.includes(q) || wfName.includes(q) || pName.includes(q);
   });
 
-  const runningRuns = filtered.filter((r) => r.status === 'running');
-  const todayRuns = filtered.filter((r) => r.status !== 'running' && isToday(r.updatedAt));
-  const earlierRuns = filtered.filter((r) => r.status !== 'running' && !isToday(r.updatedAt));
+  // Keep one representative row per conversation (prefer latest with steps/traces), unless user searches specific turn
+  const seenConvs = new Set<string>();
+  const deduped: RunSummary[] = [];
+  for (const r of filtered) {
+    const key = r.conversationId || r.id;
+    if (!q && seenConvs.has(key)) continue;
+    seenConvs.add(key);
+    deduped.push(r);
+  }
+
+  const runningRuns = deduped.filter((r) => r.status === 'running');
+  const todayRuns = deduped.filter((r) => r.status !== 'running' && isToday(r.updatedAt));
+  const earlierRuns = deduped.filter((r) => r.status !== 'running' && !isToday(r.updatedAt));
 
   const renderGroup = (label: string, items: RunSummary[]) => {
     if (items.length === 0) return '';
@@ -531,9 +556,11 @@ function renderHistoryContent(activeRunId: string | null): string {
       ${items
         .map((r) => {
           const displayName = r.conversationTitle || r.title;
-          const subWf = r.conversationTitle && r.title && r.title !== r.conversationTitle ? r.title : '';
+          const projBadge = r.projectName ? `📁 ${r.projectName}` : '';
           const isCurrentConv = boundConversationId && r.conversationId === boundConversationId;
-          const isSelected = r.id === activeRunId;
+          const isSelected =
+            factoryScope !== 'all' &&
+            (r.id === activeRunId || (boundConversationId && r.conversationId === boundConversationId && !replayRunId));
           const iconInner =
             r.status === 'running'
               ? '<span class="pulse-dot"></span>'
@@ -543,20 +570,35 @@ function renderHistoryContent(activeRunId: string | null): string {
               ? '✕'
               : '○';
           const stepsMeta =
-            r.nodeCount > 0 ? `${r.doneCount}/${r.nodeCount} 步` : `${r.traceCount} 次工具`;
-          const dur = formatDuration(r.createdAt, r.status === 'running' ? null : r.updatedAt);
+            r.nodeCount > 0
+              ? `${r.doneCount}/${r.nodeCount} 步`
+              : r.traceCount > 0
+              ? `${r.traceCount} 次操作`
+              : '暂无流程记录';
+          const dur =
+            r.nodeCount > 0 || r.traceCount > 0
+              ? formatDuration(r.createdAt, r.status === 'running' ? null : r.updatedAt)
+              : '';
           const rel = formatRelativeTime(r.updatedAt);
           return `
-            <div class="history-item ${isSelected ? 'active' : ''}" data-history-id="${escapeHtml(r.id)}">
+            <div class="history-item ${isSelected ? 'active' : ''}"
+                 data-history-id="${escapeHtml(r.id)}"
+                 data-history-conv="${escapeHtml(r.conversationId || '')}">
               <span class="history-item-icon ${r.status}">${iconInner}</span>
               <div class="history-item-body">
                 <div class="history-item-top">
                   <span class="history-item-title" title="${escapeHtml(displayName)}">${escapeHtml(displayName)}</span>
-                  ${isCurrentConv ? '<span class="current-tag">当前会话</span>' : ''}
+                  ${isCurrentConv ? '<span class="current-tag">当前</span>' : ''}
                 </div>
-                <div class="history-item-meta">${subWf ? `${escapeHtml(subWf.slice(0, 22))} · ` : ''}${stepsMeta}${dur ? ` · ${dur}` : ''} · ${rel}</div>
+                <div class="history-item-meta">${projBadge ? `${escapeHtml(projBadge)} · ` : ''}${stepsMeta}${
+            dur ? ` · ${dur}` : ''
+          } · ${rel}</div>
               </div>
-              <button class="history-del-btn" data-del-id="${escapeHtml(r.id)}" title="删除记录">✕</button>
+              ${
+                r.source !== 'global'
+                  ? `<button class="history-del-btn" data-del-id="${escapeHtml(r.id)}" title="删除记录">✕</button>`
+                  : ''
+              }
             </div>
           `;
         })
@@ -564,24 +606,55 @@ function renderHistoryContent(activeRunId: string | null): string {
     `;
   };
 
+  const projectChipsHtml =
+    projectList.length > 1
+      ? `
+      <div class="skill-filter-tabs">
+        <button class="skill-filter-chip ${historyProjectFilter === 'all' ? 'active' : ''}" data-proj-filter="all">全部项目</button>
+        ${projectList
+          .slice(0, 8)
+          .map(
+            (p) =>
+              `<button class="skill-filter-chip ${historyProjectFilter === p ? 'active' : ''}" data-proj-filter="${escapeHtml(
+                p
+              )}">📁 ${escapeHtml(p)}</button>`
+          )
+          .join('')}
+      </div>`
+      : '';
+
+  const allOverviewRow =
+    appMode === 'factory'
+      ? `
+      <div class="history-item ${factoryScope === 'all' ? 'active' : ''}" id="btn-select-all-projects" style="margin:6px 8px 2px;border:1px solid var(--border-subtle);">
+        <span class="history-item-icon running">🌐</span>
+        <div class="history-item-body">
+          <div class="history-item-title">全局所有项目 · 工厂总览</div>
+          <div class="history-item-meta">汇总所有项目与会话正在运行及已交付任务</div>
+        </div>
+      </div>`
+      : '';
+
   return `
     <div class="history-search-wrap">
-      <input class="history-search" id="history-search-input" type="text" placeholder="搜索历史流程..." value="${escapeHtml(
+      <input class="history-search" id="history-search-input" type="text" placeholder="搜索全局会话、项目或任务..." value="${escapeHtml(
         historyQuery
       )}" />
     </div>
+    ${projectChipsHtml}
+    ${allOverviewRow}
     <div class="history-list">
       ${
-        filtered.length === 0
-          ? '<div class="empty-state" style="padding:24px 12px;"><div class="empty-desc">暂无匹配的历史记录</div></div>'
+        deduped.length === 0
+          ? '<div class="empty-state" style="padding:24px 12px;"><div class="empty-desc">暂无匹配的会话</div></div>'
           : renderGroup('进行中', runningRuns) +
             renderGroup('今天', todayRuns) +
             renderGroup('更早', earlierRuns)
       }
     </div>
     ${
-      snapshot.runs.length > 0
-        ? `<div class="history-footer"><button class="history-clear-btn" id="btn-clear-all-history">清空全部历史</button></div>`
+      snapshot.runs.some((r) => r.source !== 'global')
+        ? `<div class="history-footer"><button class="history-clear-btn" id="btn-clear-all-history">清空工作流记录</button></div>`
         : ''
     }
   `;
@@ -888,31 +961,22 @@ function buildFactoryData(): {
   usingAllSessions: boolean;
 } {
   const active = snapshot.activeRun;
-  const activeHasContent =
-    active && ((active.nodes && active.nodes.length > 0) || (active.traces && active.traces.length > 0));
+  // Strictly respect user's selection: only show all sessions when factoryScope === 'all'!
+  const useAll = factoryScope === 'all';
+  const targetConvId = active?.conversationId || boundConversationId || null;
 
-  const useAll =
-    factoryScope === 'all' || (factoryScope === 'auto' && !activeHasContent);
-
-  const sourceRuns: FactoryRunItem[] = useAll
-    ? snapshot.factoryRuns && snapshot.factoryRuns.length > 0
-      ? snapshot.factoryRuns
-      : active
-      ? [
-          {
-            id: active.id,
-            conversationId: active.conversationId,
-            title: active.title,
-            conversationTitle: active.conversationTitle || active.title,
-            status: active.status,
-            updatedAt: active.updatedAt,
-            nodes: active.nodes || [],
-            traces: active.traces || [],
-          },
-        ]
-      : []
-    : active
-    ? [
+  let sourceRuns: FactoryRunItem[] = [];
+  if (useAll) {
+    sourceRuns = snapshot.factoryRuns || [];
+  } else if (targetConvId) {
+    // Aggregate turns belonging ONLY to this selected conversation so no other conversation leaks in!
+    const matching = (snapshot.factoryRuns || []).filter(
+      (r) => r.conversationId === targetConvId || r.id === active?.id
+    );
+    if (matching.length > 0) {
+      sourceRuns = matching;
+    } else if (active) {
+      sourceRuns = [
         {
           id: active.id,
           conversationId: active.conversationId,
@@ -923,8 +987,22 @@ function buildFactoryData(): {
           nodes: active.nodes || [],
           traces: active.traces || [],
         },
-      ]
-    : [];
+      ];
+    }
+  } else if (active) {
+    sourceRuns = [
+      {
+        id: active.id,
+        conversationId: active.conversationId,
+        title: active.title,
+        conversationTitle: active.conversationTitle || active.title,
+        status: active.status,
+        updatedAt: active.updatedAt,
+        nodes: active.nodes || [],
+        traces: active.traces || [],
+      },
+    ];
+  }
 
   const rawCards: FactoryCard[] = [];
   let seq = 100 + Math.min(40, sourceRuns.reduce((acc, r) => acc + Math.max(1, r.nodes.length), 0));
@@ -1139,7 +1217,9 @@ function renderFactoryView(): string {
     } else if (c.column === 'shipped') {
       footerHtml = `
         <div class="shipped-row">
-          <span class="proof-tag">${c.failed ? '✕ 执行出错' : `▸ Proof 验证通过${c.elapsedText ? ` · ${c.elapsedText}` : ''}`}</span>
+          <span class="proof-tag">${
+            c.failed ? '✕ 执行出错' : `▸ 验证通过${c.elapsedText ? ` · ${c.elapsedText}` : ''}`
+          }</span>
           ${c.failed ? '' : '<span class="shipped-stamp">SHIPPED</span>'}
         </div>
       `;
@@ -1177,12 +1257,16 @@ function renderFactoryView(): string {
            data-fcard-run="${escapeHtml(c.runId)}">
         ${mascotImg}
         <div class="f-card-top">
-          <span style="display:inline-flex;align-items:center;gap:5px;">
+          <span class="f-card-top-left">
             <span>${escapeHtml(c.numLabel)}</span>
             <span class="f-card-kind">${escapeHtml(c.kindBadge)}</span>
             ${c.actions.length > 0 ? `<span>· ${c.actions.length}项</span>` : ''}
           </span>
-          <span class="f-card-session" title="${escapeHtml(c.sessionTitle)}">${escapeHtml(c.sessionTitle)}</span>
+          ${
+            usingAllSessions
+              ? `<span class="f-card-session" title="${escapeHtml(c.sessionTitle)}">${escapeHtml(c.sessionTitle)}</span>`
+              : ''
+          }
         </div>
         <div class="f-card-title">${escapeHtml(c.title)}</div>
         ${c.subtitle ? `<div class="f-card-sub" title="${escapeHtml(c.subtitle)}">${escapeHtml(c.subtitle)}</div>` : ''}
@@ -1701,11 +1785,11 @@ function render() {
               ${
                 !isSkillMode
                   ? `
-                  <button class="history-trigger ${historyOpen ? 'open' : ''}" id="btn-history-trigger" title="点击切换会话或查看历史记录">
+                  <button class="history-trigger ${historyOpen ? 'open' : ''}" id="btn-history-trigger" title="点击切换全局所有项目或指定会话">
                     ${clockSvg}
                     <span class="history-trigger-text">${escapeHtml(
-                      isFactoryMode && (factoryScope === 'all' || (!run && (snapshot.factoryRuns?.length || 0) > 0))
-                        ? 'Workflow Factory'
+                      isFactoryMode && factoryScope === 'all'
+                        ? '🌐 全局所有项目 · 工厂总览'
                         : displayTitle
                     )}</span>
                     ${!isGlobalWide ? chevronSvg : ''}
@@ -2110,16 +2194,38 @@ function bindEvents(nodes: WorkflowNode[]) {
     });
   }
 
-  document.querySelectorAll('.history-item').forEach((el) => {
+  document.querySelectorAll('[data-proj-filter]').forEach((btn) => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      historyProjectFilter = (btn as HTMLElement).dataset.projFilter || 'all';
+      render();
+    });
+  });
+
+  document.getElementById('btn-select-all-projects')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    factoryScope = 'all';
+    replayRunId = null;
+    historyOpen = false;
+    selectedNodeId = null;
+    render();
+  });
+
+  document.querySelectorAll('.history-item[data-history-id]').forEach((el) => {
     el.addEventListener('click', (ev) => {
       if ((ev.target as HTMLElement).closest('.history-del-btn')) return;
       ev.stopPropagation();
       const id = (el as HTMLElement).dataset.historyId || null;
+      const convId = (el as HTMLElement).dataset.historyConv || null;
       if (!id) return;
-      const target = snapshot.runs.find((r) => r.id === id);
-      const latestOfBound = snapshot.runs.find((r) => r.conversationId === boundConversationId);
-      if (target && latestOfBound && target.id === latestOfBound.id) {
+      factoryScope = 'current';
+      if (id.startsWith('conv:') && convId) {
+        boundConversationId = convId;
         replayRunId = null;
+      } else if (convId) {
+        boundConversationId = convId;
+        const latestOfBound = snapshot.runs.find((r) => r.conversationId === convId);
+        replayRunId = latestOfBound && latestOfBound.id === id ? null : id;
       } else {
         replayRunId = id;
       }

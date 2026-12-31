@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import path from 'node:path';
 import {
   resolveDataDir,
   readState,
@@ -233,11 +234,26 @@ async function syncConversationTitles(state) {
     if (!resp.ok) return;
     const data = await resp.json();
     state.conversationTitles = state.conversationTitles || {};
+    state.projectNames = state.projectNames || {};
+    const convList = [];
     for (const c of data.conversations || []) {
-      const t = c?.annotations?.title || c?.title;
+      const t = c?.annotations?.title || c?.title || (c?.state?.summary ? String(c.state.summary).slice(0, 48) : '');
       if (c?.id && t) {
         state.conversationTitles[c.id] = String(t).trim();
       }
+      if (c?.id) {
+        const pid = c?.metadata?.projectId || 'outside-of-project';
+        convList.push({
+          id: c.id,
+          title: String(t || 'Untitled Conversation').trim(),
+          projectId: pid,
+          runState: c?.state?.runState || 'RUN_STATE_IDLE',
+          updateTime: c?.state?.updateTime ? Date.parse(c.state.updateTime) || now : now,
+        });
+      }
+    }
+    if (convList.length > 0) {
+      state.globalConversations = convList;
     }
     state._titlesSyncedAt = now;
   } catch {
@@ -262,6 +278,18 @@ async function main() {
     const rawTitle = (payload.lastUserInput || '').trim().replace(/\s+/g, ' ');
     const title = rawTitle ? rawTitle.slice(0, 60) : '';
     const state = readState(dataDir);
+
+    // Record human-readable workspace folder name from hook payload.workspacePaths
+    const wsList = Array.isArray(payload.workspacePaths) ? payload.workspacePaths : [];
+    const wsFolder = wsList[0] ? path.basename(String(wsList[0]).replace(/\/+$/, '')) : '';
+    if (wsFolder && convId && convId !== 'default') {
+      state.projectNames = state.projectNames || {};
+      state.projectNames[`conv:${convId}`] = wsFolder;
+      const matchedGlobal = (state.globalConversations || []).find((c) => c.id === convId);
+      if (matchedGlobal?.projectId && matchedGlobal.projectId !== 'outside-of-project') {
+        state.projectNames[matchedGlobal.projectId] = wsFolder;
+      }
+    }
     const isKnownTopLevelConv = Boolean(
       convId && state.conversationTitles && state.conversationTitles[convId]
     );
