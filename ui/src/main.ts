@@ -48,6 +48,8 @@ interface WorkflowRun {
   conversationTitle?: string;
   source: 'workflow' | 'steps' | 'hooks';
   status: 'running' | 'done' | 'failed' | 'idle';
+  turnActive?: boolean;
+  currentFocus?: string;
   createdAt: number;
   updatedAt: number;
   nodes: WorkflowNode[];
@@ -78,6 +80,8 @@ interface FactoryRunItem {
   title: string;
   conversationTitle?: string;
   status: string;
+  turnActive?: boolean;
+  currentFocus?: string;
   updatedAt: number;
   nodes: WorkflowNode[];
   traces: TraceItem[];
@@ -144,8 +148,27 @@ let historyOpen = false;
 let moreMenuOpen = false;
 let historyQuery = '';
 let historyProjectFilter = 'all';
+function readSavedFactoryScope(): 'all' | 'current' {
+  try {
+    const v = window.localStorage?.getItem('wf_live_factory_scope');
+    if (v === 'all' || v === 'current') return v;
+  } catch {
+    // ignore storage errors in restricted webviews
+  }
+  return 'current';
+}
+
+function saveFactoryScope(scope: 'all' | 'current') {
+  factoryScope = scope;
+  try {
+    window.localStorage?.setItem('wf_live_factory_scope', scope);
+  } catch {
+    // ignore
+  }
+}
+
 let factoryQuery = '';
-let factoryScope: 'all' | 'current' = 'current';
+let factoryScope: 'all' | 'current' = readSavedFactoryScope();
 let filterBotKey: string | null = null;
 let themeOverride: 'light' | 'dark' | null = null;
 let hostTheme: 'light' | 'dark' = 'light';
@@ -352,9 +375,44 @@ function getEffectiveGraph(run: WorkflowRun | null): {
   isAutoTraceGraph: boolean;
 } {
   if (!run) return { nodes: [], edges: [], isAutoTraceGraph: false };
+  const isSkillStatic = run.id.startsWith('skill:');
+  const isLiveRunning = !isSkillStatic && (run.status === 'running' || Boolean(run.turnActive));
+
   if (run.nodes && run.nodes.length > 0) {
-    return { nodes: run.nodes, edges: run.edges || [], isAutoTraceGraph: false };
+    const clonedNodes = run.nodes.map((n) => ({ ...n }));
+    const clonedEdges = [...(run.edges || [])];
+    const hasRunningNode = clonedNodes.some((n) => n.status === 'running');
+
+    if (isLiveRunning && !hasRunningNode) {
+      const firstPending = clonedNodes.find((n) => n.status === 'pending');
+      if (firstPending) {
+        firstPending.status = 'running';
+        firstPending.startedAt = firstPending.startedAt || run.updatedAt || Date.now();
+        if (!firstPending.summary && run.currentFocus) {
+          firstPending.summary = run.currentFocus;
+        }
+      } else {
+        // All explicit workflow nodes finished, but turn is still active (streaming final answer / post-processing)
+        const wrapId = '__live_wrapup__';
+        const lastNode = clonedNodes[clonedNodes.length - 1];
+        clonedNodes.push({
+          id: wrapId,
+          title: run.currentFocus || '整理并输出最终回复',
+          description: '正在汇总本轮结果并输出对话内容...',
+          type: 'end',
+          status: 'running',
+          summary: run.currentFocus || '正在输出回复...',
+          startedAt: lastNode?.finishedAt || run.updatedAt || Date.now(),
+          finishedAt: null,
+        });
+        if (lastNode) {
+          clonedEdges.push({ from: lastNode.id, to: wrapId });
+        }
+      }
+    }
+    return { nodes: clonedNodes, edges: clonedEdges, isAutoTraceGraph: false };
   }
+
   const traces = (run.traces || [])
     .filter((t) => t.tool !== 'send_message')
     .slice(-24);
@@ -372,6 +430,53 @@ function getEffectiveGraph(run: WorkflowRun | null): {
       finishedAt: t.finishedAt,
     };
   });
+
+  // Synthesize a live active node during LLM thinking/streaming gaps or when waiting on a subagent!
+  if (isLiveRunning && !traces.some((t) => t.status === 'running')) {
+    const lastTrace = traces[traces.length - 1];
+    const sTitle = (run.conversationTitle || run.title || '当前会话').trim();
+    const promptHint =
+      run.title && run.title !== sTitle && !run.title.startsWith('conv:')
+        ? run.title.trim()
+        : '';
+
+    let liveTitle = '';
+    let liveSummary = '';
+    const liveType: WorkflowNode['type'] = traces.length === 0 ? 'start' : 'step';
+
+    if (run.currentFocus) {
+      liveTitle = run.currentFocus;
+      liveSummary = lastTrace
+        ? `刚完成: ${humanizeTraceTitle(lastTrace).title}`
+        : promptHint || `会话「${sTitle}」正在处理中`;
+    } else if (lastTrace && lastTrace.tool === 'invoke_subagent') {
+      liveTitle = `子代理执行中 · ${humanizeTraceTitle(lastTrace).title}`;
+      liveSummary = lastTrace.detail || promptHint || '正在等待子代理返回产出...';
+    } else if (lastTrace) {
+      liveTitle = promptHint
+        ? `思考推进 · ${promptHint.slice(0, 34)}`
+        : `分析与生成回复 · ${sTitle.slice(0, 22)}`;
+      liveSummary = `刚完成: ${humanizeTraceTitle(lastTrace).title} · 正在推理下一步`;
+    } else {
+      liveTitle = promptHint
+        ? `拆解任务 · ${promptHint.slice(0, 34)}`
+        : `正在分析需求 · ${sTitle.slice(0, 22)}`;
+      liveSummary = 'Chief 正在理解上下文并规划执行步骤...';
+    }
+
+    nodes.push({
+      id: '__live_thinking__',
+      title: liveTitle,
+      description: liveSummary,
+      type: liveType,
+      status: 'running',
+      summary: liveSummary,
+      error: null,
+      startedAt: lastTrace?.finishedAt || run.updatedAt || Date.now(),
+      finishedAt: null,
+    });
+  }
+
   const edges: WorkflowEdge[] = [];
   for (let i = 0; i < nodes.length - 1; i++) {
     edges.push({ from: nodes[i].id, to: nodes[i + 1].id });
@@ -983,6 +1088,8 @@ function buildFactoryData(): {
           title: active.title,
           conversationTitle: active.conversationTitle || active.title,
           status: active.status,
+          turnActive: active.turnActive,
+          currentFocus: active.currentFocus,
           updatedAt: active.updatedAt,
           nodes: active.nodes || [],
           traces: active.traces || [],
@@ -1015,6 +1122,8 @@ function buildFactoryData(): {
       conversationTitle: r.conversationTitle,
       source: 'workflow',
       status: (r.status as any) || 'idle',
+      turnActive: r.turnActive,
+      currentFocus: r.currentFocus,
       createdAt: r.updatedAt,
       updatedAt: r.updatedAt,
       nodes: r.nodes || [],
@@ -1095,20 +1204,27 @@ function buildFactoryData(): {
   for (const b of BOT_DEFS) {
     botStates.set(b.key, { working: false, task: b.role, pct: 0 });
   }
-  for (const c of rawCards) {
-    if (c.column === 'building' || c.column === 'proving') {
-      botStates.set(c.botKey, {
-        working: true,
-        task: c.subtitle || c.title,
-        pct: c.progressPct,
-      });
-    }
+  const activeWorkCards = rawCards.filter(
+    (c) => c.column === 'building' || c.column === 'proving'
+  );
+  for (const c of activeWorkCards) {
+    botStates.set(c.botKey, {
+      working: true,
+      task: c.subtitle || c.title,
+      pct: c.progressPct,
+    });
   }
-  if (firstQueued && rawCards.some((c) => c.column === 'building' || c.column === 'proving')) {
+  if (firstQueued && activeWorkCards.length > 0) {
     botStates.set('chief', {
       working: true,
       task: `派活 ${firstQueued.title}`,
       pct: 45,
+    });
+  } else if (activeWorkCards.length >= 2 && !botStates.get('chief')?.working) {
+    botStates.set('chief', {
+      working: true,
+      task: `统筹 ${activeWorkCards.length} 项并行任务`,
+      pct: 60,
     });
   }
 
@@ -1138,6 +1254,17 @@ function renderFactoryView(): string {
   const building = cards.filter((c) => c.column === 'building');
   const proving = cards.filter((c) => c.column === 'proving');
   const shipped = cards.filter((c) => c.column === 'shipped');
+
+  // If viewing only current session and it is idle, check whether any background session is actively working
+  const targetConvId = snapshot.activeRun?.conversationId || boundConversationId || null;
+  const bgActiveSessions = !usingAllSessions
+    ? (snapshot.factoryRuns || []).filter(
+        (r) =>
+          (r.status === 'running' || r.turnActive) &&
+          r.conversationId !== targetConvId &&
+          r.id !== snapshot.activeRun?.id
+      )
+    : [];
 
   const rosterHtml = isNarrow
     ? `
@@ -1303,7 +1430,17 @@ function renderFactoryView(): string {
           <div class="kanban-cards">
             ${
               building.length === 0
-                ? '<div class="empty-desc" style="padding:18px 8px;text-align:center;font-size:11.5px;">小怪兽待命中</div>'
+                ? bgActiveSessions.length > 0
+                  ? `<div style="padding:14px 10px;text-align:center;">
+                       <div class="empty-desc" style="font-size:11.5px;margin-bottom:8px;">当前会话待命中</div>
+                       <button class="btn primary" id="btn-jump-all-active" style="width:100%;justify-content:center;font-size:11.5px;padding:7px 10px;">
+                         ⚡ 另有 ${bgActiveSessions.length} 个会话运行中 · 看全局
+                       </button>
+                       <div class="empty-desc" style="font-size:10.5px;margin-top:6px;opacity:0.8;">${escapeHtml(
+                         bgActiveSessions.map((s) => s.conversationTitle || s.title).slice(0, 2).join('、')
+                       )}</div>
+                     </div>`
+                  : '<div class="empty-desc" style="padding:18px 8px;text-align:center;font-size:11.5px;">小怪兽待命中</div>'
                 : building.map(renderCard).join('')
             }
           </div>
@@ -1928,7 +2065,7 @@ function render() {
             : ''
         }
         ${
-          !isSkillMode && replayRunId
+          !isSkillMode && !(isFactoryMode && factoryScope === 'all') && replayRunId
             ? `
             <div class="replay-banner">
               <span>🕒 正在回放历史记录</span>
@@ -2010,7 +2147,13 @@ function bindEvents(nodes: WorkflowNode[]) {
 
   document.getElementById('menu-scope-toggle')?.addEventListener('click', () => {
     moreMenuOpen = false;
-    factoryScope = factoryScope === 'all' ? 'current' : 'all';
+    saveFactoryScope(factoryScope === 'all' ? 'current' : 'all');
+    render();
+  });
+
+  document.getElementById('btn-jump-all-active')?.addEventListener('click', () => {
+    saveFactoryScope('all');
+    replayRunId = null;
     render();
   });
 
@@ -2047,8 +2190,13 @@ function bindEvents(nodes: WorkflowNode[]) {
       const rid = (el as HTMLElement).dataset.fcardRun || null;
       expandedNodeId = expandedNodeId === uid ? null : uid;
       selectedNodeId = selectedNodeId === nid ? null : nid;
-      if (rid && snapshot.activeRun?.id !== rid) {
-        replayRunId = rid;
+      if (rid && snapshot.activeRun?.id !== rid && factoryScope !== 'all') {
+        if (rid.startsWith('conv:')) {
+          boundConversationId = rid.slice(5);
+          replayRunId = null;
+        } else {
+          replayRunId = rid;
+        }
         pollState();
       } else {
         render();
@@ -2077,7 +2225,7 @@ function bindEvents(nodes: WorkflowNode[]) {
     if (!val || !canSendMessage) return;
     spotlightPrompt = '';
     spotlightOpen = false;
-    factoryScope = 'current';
+    saveFactoryScope('current');
     render();
     await app.sendMessage({
       role: 'user',
@@ -2204,7 +2352,7 @@ function bindEvents(nodes: WorkflowNode[]) {
 
   document.getElementById('btn-select-all-projects')?.addEventListener('click', (ev) => {
     ev.stopPropagation();
-    factoryScope = 'all';
+    saveFactoryScope('all');
     replayRunId = null;
     historyOpen = false;
     selectedNodeId = null;
@@ -2218,7 +2366,7 @@ function bindEvents(nodes: WorkflowNode[]) {
       const id = (el as HTMLElement).dataset.historyId || null;
       const convId = (el as HTMLElement).dataset.historyConv || null;
       if (!id) return;
-      factoryScope = 'current';
+      saveFactoryScope('current');
       if (id.startsWith('conv:') && convId) {
         boundConversationId = convId;
         replayRunId = null;

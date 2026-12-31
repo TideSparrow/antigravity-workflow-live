@@ -69,18 +69,67 @@ function getSnapshot({ runId, conversationId, preferUserFocused = false } = {}) 
     if (!convId) return '';
     if (projMap[`conv:${convId}`]) return projMap[`conv:${convId}`];
     const gc = globalById.get(convId);
-    if (!gc || !gc.projectId || gc.projectId === 'outside-of-project') return '独立对话';
+    if (!gc) return globalConvs.length > 0 ? '子代理' : '';
+    if (!gc.projectId || gc.projectId === 'outside-of-project') return '独立对话';
     if (projMap[gc.projectId]) return projMap[gc.projectId];
     return `项目 ${gc.projectId.slice(0, 4)}`;
   };
 
+  // Track the newest run per conversation so live conversation runState maps only to its latest turn
+  const latestRunIdByConv = new Map();
+  for (const r of runs) {
+    const cid = r.conversationId || r.id;
+    if (cid && !latestRunIdByConv.has(cid)) {
+      latestRunIdByConv.set(cid, r.id);
+    }
+  }
+
+  const syncedAt = state._titlesSyncedAt || 0;
+  const getLiveRunState = (r) => {
+    if (!r) return { status: 'idle', turnActive: false };
+    const cid = r.conversationId || null;
+    const gc = cid ? globalById.get(cid) : null;
+    const isLatest = !cid || latestRunIdByConv.get(cid) === r.id;
+    const hasInFlightTrace = (r.traces || []).some(
+      (t) => t.status === 'running' && Date.now() - (t.startedAt || r.updatedAt || 0) < 5 * 60 * 1000
+    );
+
+    // If ListConversations synced AFTER this run's last update and reported IDLE, it is definitely finished
+    if (
+      gc &&
+      gc.runState === 'RUN_STATE_IDLE' &&
+      syncedAt > (r.updatedAt || 0) + 2000 &&
+      !hasInFlightTrace
+    ) {
+      const doneStatus =
+        (r.nodes || []).some((n) => n.status === 'failed') ||
+        (r.traces || []).some((t) => t.status === 'failed')
+          ? 'failed'
+          : (r.nodes || []).length > 0 || (r.traces || []).length > 0
+          ? 'done'
+          : 'idle';
+      return { status: doneStatus, turnActive: false };
+    }
+
+    const baseStatus = computeRunStatus(r);
+    if (baseStatus === 'running') {
+      return { status: 'running', turnActive: true };
+    }
+    if (isLatest && r.turnActive !== false && gc?.runState === 'RUN_STATE_RUNNING') {
+      return { status: 'running', turnActive: true };
+    }
+    return { status: baseStatus, turnActive: false };
+  };
+
   const resolveConvTitle = (r) => {
     const mapped = (r.conversationId && titlesMap[r.conversationId]) || titlesMap[r.id];
-    if (mapped) return mapped;
-    if (r.title && r.title !== 'Current Task') return r.title;
+    if (mapped && mapped !== 'Untitled Conversation') return mapped;
+    const gc = r.conversationId ? globalById.get(r.conversationId) : null;
+    if (gc?.title && gc.title !== 'Untitled Conversation' && gc.title !== '新对话') return gc.title;
+    if (r.title && r.title !== 'Current Task' && r.title !== 'Untitled Conversation') return r.title;
     const firstTrace = (r.traces || [])[0];
     if (firstTrace?.label && !/^\d+:\d+$/.test(firstTrace.label)) return firstTrace.label;
-    return '后台子代理任务';
+    return gc ? '新对话' : '后台子代理任务';
   };
 
   const activeRun = runs.find((r) => r.id === selectedId) || null;
@@ -100,30 +149,89 @@ function getSnapshot({ runId, conversationId, preferUserFocused = false } = {}) 
 
   let shippedTodayCount = 0;
   const factoryRuns = [];
+  // Prioritize currently running runs first so active tasks are NEVER pushed out of the top slice!
+  const prioritizedRuns = [
+    ...runs.filter((r) => getLiveRunState(r).status === 'running'),
+    ...runs.filter((r) => getLiveRunState(r).status !== 'running'),
+  ];
+
   for (const r of runs) {
     if (isSameDay(r.updatedAt)) {
       const doneNodes = (r.nodes || []).filter((n) => n.status === 'done').length;
       if (doneNodes > 0) shippedTodayCount += doneNodes;
-      else if (r.status === 'done' && (r.traces || []).length > 0) shippedTodayCount += 1;
+      else if (getLiveRunState(r).status === 'done' && (r.traces || []).length > 0) shippedTodayCount += 1;
     }
-    if (factoryRuns.length < 14 && ((r.nodes || []).length > 0 || (r.traces || []).length > 0)) {
+  }
+
+  for (const r of prioritizedRuns) {
+    const live = getLiveRunState(r);
+    const hasWork =
+      live.status === 'running' ||
+      (r.nodes || []).length > 0 ||
+      (r.traces || []).length > 0;
+    if ((live.status === 'running' || factoryRuns.length < 22) && hasWork) {
       const pName = resolveProjectName(r.conversationId || r.id);
+      const allTraces = r.traces || [];
+      const runningTraces = allTraces.filter((t) => t.status === 'running');
+      const otherTraces = allTraces.filter((t) => t.status !== 'running').slice(-10);
+      // Merge running traces + latest finished traces in original order so in-flight tools are NEVER sliced off!
+      const keepIds = new Set([...runningTraces, ...otherTraces].map((t) => t.id));
+      const keptTraces = allTraces.filter((t) => keepIds.has(t.id));
+
       factoryRuns.push({
         id: r.id,
         conversationId: r.conversationId || null,
         projectName: pName,
         title: r.title,
         conversationTitle: resolveConvTitle(r),
-        status: r.status,
+        status: live.status,
+        turnActive: live.turnActive,
+        currentFocus: r.currentFocus || '',
         updatedAt: r.updatedAt,
-        nodes: (r.nodes || []).slice(0, 12),
-        traces: (r.traces || []).slice(-12),
+        nodes: (r.nodes || []).slice(0, 14),
+        traces: keptTraces,
       });
+    }
+  }
+
+  // Ensure EVERY globalConversation currently in RUN_STATE_RUNNING has a live running entry in factoryRuns!
+  // (Previously checked all factoryRuns including finished ones, which hid new turns on conversations with past runs.)
+  const runningFactoryConvIds = new Set(
+    factoryRuns.filter((r) => r.status === 'running').map((r) => r.conversationId || r.id)
+  );
+  for (const gc of globalConvs) {
+    if (gc.runState === 'RUN_STATE_RUNNING' && !runningFactoryConvIds.has(gc.id)) {
+      const latestForGc = runs.find((r) => r.conversationId === gc.id);
+      // Skip only if Stop explicitly finished this conversation AFTER the last ListConversations timestamp
+      if (latestForGc && latestForGc.turnActive === false && (latestForGc.updatedAt || 0) >= syncedAt) {
+        continue;
+      }
+      const existingInFactory = factoryRuns.find((fr) => fr.conversationId === gc.id);
+      if (existingInFactory && existingInFactory.id === latestForGc?.id) {
+        existingInFactory.status = 'running';
+        existingInFactory.turnActive = true;
+      } else {
+        factoryRuns.unshift({
+          id: `conv:${gc.id}`,
+          conversationId: gc.id,
+          projectName: resolveProjectName(gc.id),
+          title: gc.title,
+          conversationTitle: gc.title,
+          status: 'running',
+          turnActive: true,
+          currentFocus: '',
+          updatedAt: gc.updateTime,
+          nodes: [],
+          traces: [],
+        });
+      }
+      runningFactoryConvIds.add(gc.id);
     }
   }
 
   // Merge all global conversations (even ones without a workflow run yet!) so user can browse all projects & sessions
   const runSummaryList = runs.map((r) => {
+    const live = getLiveRunState(r);
     const runningNode = (r.nodes || []).find((n) => n.status === 'running');
     const runningTrace = (r.traces || []).find((t) => t.status === 'running');
     const cid = r.conversationId || null;
@@ -133,8 +241,12 @@ function getSnapshot({ runId, conversationId, preferUserFocused = false } = {}) 
       projectName: resolveProjectName(cid || r.id),
       title: r.title,
       conversationTitle: resolveConvTitle(r),
-      currentStepTitle: runningNode?.title || runningTrace?.label || runningTrace?.tool || '',
-      status: r.status,
+      currentStepTitle:
+        runningNode?.title ||
+        runningTrace?.label ||
+        r.currentFocus ||
+        (live.status === 'running' ? '正在思考与生成...' : ''),
+      status: live.status,
       source: r.source,
       nodeCount: (r.nodes || []).length,
       doneCount: (r.nodes || []).filter((n) => n.status === 'done' || n.status === 'skipped').length,
@@ -165,11 +277,16 @@ function getSnapshot({ runId, conversationId, preferUserFocused = false } = {}) 
     });
   }
 
+  const activeLive = activeRun ? getLiveRunState(activeRun) : null;
+
   return {
     activeRunId: selectedId,
     activeRun: activeRun
       ? {
           ...activeRun,
+          status: activeLive.status,
+          turnActive: activeLive.turnActive,
+          currentFocus: activeRun.currentFocus || '',
           projectName: resolveProjectName(activeRun.conversationId || activeRun.id),
           conversationTitle: resolveConvTitle(activeRun),
         }
@@ -365,6 +482,7 @@ server.registerTool(
       }
     }
 
+    run.turnActive = true;
     run.status = computeRunStatus(run);
     run.updatedAt = now;
     state.activeRunId = run.id;
@@ -440,6 +558,7 @@ server.registerTool(
       }
     }
 
+    run.turnActive = true;
     run.status = computeRunStatus(run);
     run.updatedAt = now;
     state.activeRunId = run.id;

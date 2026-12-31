@@ -208,12 +208,12 @@ function ensureActiveRunForConversation(state, convId, title) {
   return run;
 }
 
-async function syncConversationTitles(state) {
+async function syncConversationTitles(state, activeEventConvId = null, force = false, fallbackTitles = {}) {
   const addr = process.env.ANTIGRAVITY_LS_ADDRESS;
   const token = process.env.ANTIGRAVITY_CSRF_TOKEN;
   if (!addr || !token) return;
   const now = Date.now();
-  if (state._titlesSyncedAt && now - state._titlesSyncedAt < 8000) return;
+  if (!force && state._titlesSyncedAt && now - state._titlesSyncedAt < 2500) return;
   try {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), 1200);
@@ -226,7 +226,7 @@ async function syncConversationTitles(state) {
           'Connect-Protocol-Version': '1',
           'x-antigravity-csrf-token': token,
         },
-        body: JSON.stringify({ pageSize: 50, includeArchived: false }),
+        body: JSON.stringify({ pageSize: 80, includeArchived: false }),
         signal: ctrl.signal,
       }
     );
@@ -237,19 +237,47 @@ async function syncConversationTitles(state) {
     state.projectNames = state.projectNames || {};
     const convList = [];
     for (const c of data.conversations || []) {
-      const t = c?.annotations?.title || c?.title || (c?.state?.summary ? String(c.state.summary).slice(0, 48) : '');
-      if (c?.id && t) {
+      const lsTitle =
+        c?.annotations?.title ||
+        c?.title ||
+        (c?.state?.summary ? String(c.state.summary).slice(0, 48) : '');
+      const t = lsTitle || fallbackTitles[c?.id] || state.conversationTitles[c?.id] || '';
+      if (c?.id && t && t !== 'Untitled Conversation') {
         state.conversationTitles[c.id] = String(t).trim();
       }
       if (c?.id) {
         const pid = c?.metadata?.projectId || 'outside-of-project';
+        const rs = c?.state?.runState || 'RUN_STATE_IDLE';
         convList.push({
           id: c.id,
-          title: String(t || 'Untitled Conversation').trim(),
+          title: String(t || '新对话').trim(),
           projectId: pid,
-          runState: c?.state?.runState || 'RUN_STATE_IDLE',
+          runState: rs,
           updateTime: c?.state?.updateTime ? Date.parse(c.state.updateTime) || now : now,
         });
+
+        // Reconcile any other top-level conversation that finished/cancelled without firing Stop
+        if (rs === 'RUN_STATE_IDLE' && c.id !== activeEventConvId) {
+          for (const r of state.runs || []) {
+            if (r.conversationId === c.id && r.turnActive && now - (r.updatedAt || 0) > 3000) {
+              r.turnActive = false;
+              r.currentFocus = '';
+              for (const tr of r.traces || []) {
+                if (tr.status === 'running') {
+                  tr.status = 'done';
+                  tr.finishedAt = now;
+                }
+              }
+              for (const nd of r.nodes || []) {
+                if (nd.status === 'running') {
+                  nd.status = 'done';
+                  nd.finishedAt = now;
+                }
+              }
+              r.status = computeRunStatus(r);
+            }
+          }
+        }
       }
     }
     if (convList.length > 0) {
@@ -291,20 +319,31 @@ async function main() {
       }
     }
     const isKnownTopLevelConv = Boolean(
-      convId && state.conversationTitles && state.conversationTitles[convId]
+      convId &&
+        ((state.conversationTitles && state.conversationTitles[convId]) ||
+          (state.globalConversations || []).some((c) => c.id === convId))
     );
 
     if (convId && convId !== 'default' && isKnownTopLevelConv) {
       state.lastConversationId = convId;
     }
 
-    if (event === 'PreInvocation' || event === 'Stop') {
-      await syncConversationTitles(state);
+    if (
+      event === 'PreInvocation' ||
+      event === 'PreToolUse' ||
+      event === 'PostToolUse' ||
+      event === 'Stop'
+    ) {
+      const forceSync = event === 'PreInvocation' && !isKnownTopLevelConv;
+      const fallbackMap = convId && title ? { [convId]: title } : {};
+      await syncConversationTitles(state, event === 'Stop' ? null : convId, forceSync, fallbackMap);
     }
 
     if (event === 'PreInvocation') {
       const topLevelNow = Boolean(
-        convId && state.conversationTitles && state.conversationTitles[convId]
+        convId &&
+          ((state.conversationTitles && state.conversationTitles[convId]) ||
+            (state.globalConversations || []).some((c) => c.id === convId))
       );
       if (convId && convId !== 'default' && topLevelNow) {
         state.lastUserConversationId = convId;
@@ -326,12 +365,15 @@ async function main() {
           conversationId: convId,
           title: fallbackTitle,
           source: 'hooks',
-          status: 'idle',
+          status: 'running',
+          turnActive: true,
         });
       } else {
         if (title && existing.source !== 'workflow' && existing.nodes.length === 0) {
           existing.title = title;
         }
+        existing.turnActive = true;
+        existing.status = 'running';
         existing.updatedAt = Date.now();
         if (topLevelNow) state.activeRunId = existing.id;
       }
@@ -343,10 +385,31 @@ async function main() {
 
       if (isInternalFlowTool(toolName)) {
         if (convId && convId !== 'default') {
+          const r = getLatestRunForConversation(state, convId);
+          if (r) {
+            r.turnActive = true;
+            r.updatedAt = Date.now();
+          }
+          writeState(dataDir, state);
+        }
+      } else if (toolName === 'update_focus') {
+        const focusText = typeof args.focus === 'string' ? args.focus.trim().slice(0, 120) : '';
+        if (convId && convId !== 'default') {
+          const fallbackTitle =
+            (state.conversationTitles && state.conversationTitles[convId]) ||
+            title ||
+            focusText ||
+            '后台子任务';
+          const run = ensureActiveRunForConversation(state, convId, fallbackTitle);
+          run.turnActive = true;
+          if (focusText) run.currentFocus = focusText;
+          run.status = 'running';
+          run.updatedAt = Date.now();
           writeState(dataDir, state);
         }
       } else if (toolName === 'update_steps' && Array.isArray(args.steps)) {
         const run = ensureActiveRunForConversation(state, convId, title);
+        run.turnActive = true;
         if (run.source !== 'workflow') {
           const now = Date.now();
           const prevByTitle = new Map((run.nodes || []).map((n) => [n.title, n]));
@@ -395,7 +458,7 @@ async function main() {
           state.activeRunId = run.id;
           writeState(dataDir, state);
         }
-      } else if (toolName !== 'update_focus') {
+      } else {
         const rich = extractRichTaskInfo(toolName, args);
         const autoRunTitle =
           (state.conversationTitles && state.conversationTitles[convId]) ||
@@ -403,6 +466,7 @@ async function main() {
           rich.title ||
           '后台子任务';
         const run = ensureActiveRunForConversation(state, convId, autoRunTitle);
+        run.turnActive = true;
         if (!run.title || run.title === 'Current Task' || run.title === '子代理后台任务') {
           run.title = autoRunTitle;
         }
@@ -453,9 +517,24 @@ async function main() {
         writeState(dataDir, state);
       }
     } else if (event === 'Stop') {
+      const now = Date.now();
+      // ListConversations called inside Stop still sees RUN_STATE_RUNNING for this convId; mark it IDLE explicitly
+      for (const gc of state.globalConversations || []) {
+        if (gc.id === convId) {
+          gc.runState = 'RUN_STATE_IDLE';
+          gc.updateTime = now;
+        }
+      }
+      for (const r of state.runs || []) {
+        if (r.conversationId === convId) {
+          r.turnActive = false;
+          r.currentFocus = '';
+        }
+      }
       const run = getLatestRunForConversation(state, convId);
       if (run) {
-        const now = Date.now();
+        run.turnActive = false;
+        run.currentFocus = '';
         // If this turn had zero tools and zero nodes (pure Q&A), drop the empty shell so history stays clean
         if ((run.nodes || []).length === 0 && (run.traces || []).length === 0) {
           state.runs = state.runs.filter((r) => r.id !== run.id);
@@ -490,8 +569,8 @@ async function main() {
           run.status = hasFailed ? 'failed' : hasPending ? 'idle' : 'done';
           run.updatedAt = now;
         }
-        writeState(dataDir, state);
       }
+      writeState(dataDir, state);
     }
   } catch {
     // Always fail open

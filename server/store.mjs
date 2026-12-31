@@ -107,6 +107,8 @@ export function createRun(state, runId, defaults = {}) {
     title: defaults.title || 'Untitled Workflow',
     source: defaults.source || 'hooks',
     status: defaults.status || 'running',
+    turnActive: Boolean(defaults.turnActive),
+    currentFocus: defaults.currentFocus || '',
     createdAt: now,
     updatedAt: now,
     nodes: [],
@@ -144,19 +146,25 @@ export function findOrCreateRun(state, runId, defaults = {}) {
 }
 
 export function computeRunStatus(run) {
+  const isFreshTurn =
+    Boolean(run.turnActive) && Date.now() - (run.updatedAt || 0) < 10 * 60 * 1000;
   if (run.nodes && run.nodes.length > 0) {
     if (run.nodes.some((n) => n.status === 'running')) return 'running';
+    if (isFreshTurn && run.nodes.some((n) => n.status === 'pending')) return 'running';
     if (run.nodes.some((n) => n.status === 'failed')) return 'failed';
-    if (run.nodes.every((n) => n.status === 'done' || n.status === 'skipped')) return 'done';
+    if (run.nodes.every((n) => n.status === 'done' || n.status === 'skipped')) {
+      return isFreshTurn ? 'running' : 'done';
+    }
     if (run.nodes.some((n) => n.status === 'done')) return 'running';
-    return 'idle';
+    return isFreshTurn ? 'running' : 'idle';
   }
   if (run.traces && run.traces.length > 0) {
     if (run.traces.some((t) => t.status === 'running')) return 'running';
+    if (isFreshTurn) return 'running';
     if (run.traces.some((t) => t.status === 'failed')) return 'failed';
-    return run.status || 'done';
+    return 'done';
   }
-  return 'idle';
+  return isFreshTurn ? 'running' : 'idle';
 }
 
 export function upsertTrace(run, trace) {
