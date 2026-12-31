@@ -3,6 +3,7 @@ import {
   applyDocumentTheme,
   applyHostStyleVariables,
 } from '@modelcontextprotocol/ext-apps';
+import { MASCOT_SPRITES } from './mascots';
 
 type NodeStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
 
@@ -68,11 +69,24 @@ interface RunSummary {
   updatedAt: number;
 }
 
+interface FactoryRunItem {
+  id: string;
+  conversationId?: string | null;
+  title: string;
+  conversationTitle?: string;
+  status: string;
+  updatedAt: number;
+  nodes: WorkflowNode[];
+  traces: TraceItem[];
+}
+
 interface Snapshot {
   activeRunId: string | null;
   activeRun: WorkflowRun | null;
   boundConversationId?: string | null;
   lastUserConversationId?: string | null;
+  shippedTodayCount?: number;
+  factoryRuns?: FactoryRunItem[];
   runs: RunSummary[];
   serverTime?: number;
 }
@@ -120,12 +134,19 @@ let replayRunId: string | null = null;
 let selectedNodeId: string | null = null;
 let expandedNodeId: string | null = null;
 let userCollapsedExpanded = false;
-let appMode: 'live' | 'skills' = 'live';
+let appMode: 'factory' | 'live' | 'skills' = 'factory';
 let viewMode: 'graph' | 'mini' | 'trace' = 'graph';
 let userPickedView = false;
 let historyOpen = false;
 let moreMenuOpen = false;
 let historyQuery = '';
+let factoryQuery = '';
+let factoryScope: 'auto' | 'all' | 'current' = 'auto';
+let filterBotKey: string | null = null;
+let themeOverride: 'light' | 'dark' | null = null;
+let hostTheme: 'light' | 'dark' = 'light';
+let spotlightOpen = false;
+let spotlightPrompt = '';
 let canSendMessage = false;
 let canUpdateContext = false;
 
@@ -746,10 +767,457 @@ function renderSkillPopover(): string {
   return `<div class="skill-popover" id="skill-popover">${renderSkillListInner()}</div>`;
 }
 
+interface BotDef {
+  key: 'chief' | 'rivet' | 'brick' | 'stack' | 'volt' | 'lens' | 'poke' | 'dock';
+  name: string;
+  role: string;
+  color: string;
+}
+
+const BOT_DEFS: BotDef[] = [
+  { key: 'chief', name: 'Chief', role: '拆解派活', color: '#f97316' },
+  { key: 'rivet', name: 'Rivet', role: '前端与界面', color: '#65a30d' },
+  { key: 'brick', name: 'Brick', role: '核心逻辑', color: '#ef4444' },
+  { key: 'stack', name: 'Stack', role: '构建与命令', color: '#0d9488' },
+  { key: 'volt', name: 'Volt', role: '极速检索', color: '#eab308' },
+  { key: 'lens', name: 'Lens', role: '取证巡检', color: '#3b82f6' },
+  { key: 'poke', name: 'Poke', role: '校验测试', color: '#db2777' },
+  { key: 'dock', name: 'Dock', role: '封箱交付', color: '#b45309' },
+];
+
+interface FactoryCard {
+  uid: string;
+  numLabel: string;
+  runId: string;
+  nodeId: string;
+  sessionTitle: string;
+  title: string;
+  subtitle: string;
+  column: 'queued' | 'building' | 'proving' | 'shipped';
+  botKey: BotDef['key'];
+  progressPct: number;
+  barColor: string;
+  elapsedText: string;
+  failed: boolean;
+  actions: TraceItem[];
+  showMascotOnCard: boolean;
+  tilted: boolean;
+}
+
+function inferBotAndPhase(
+  node: WorkflowNode,
+  actions: TraceItem[]
+): { botKey: BotDef['key']; isProving: boolean } {
+  const txt = `${node.title} ${node.description || ''} ${node.summary || ''}`.toLowerCase();
+  const lastTool = actions[actions.length - 1]?.tool || '';
+
+  if (node.type === 'start' || /规划|拆解|plan|init|setup|准备/.test(txt)) {
+    return { botKey: 'chief', isProving: false };
+  }
+  if (node.type === 'end' || /发布|交付|提交|push|publish|ship|deploy|release|完成验收/.test(txt)) {
+    return { botKey: 'dock', isProving: false };
+  }
+  if (
+    node.type === 'decision' ||
+    /测试|校验|验证|检查|test|verify|check|lint|audit|analyze|prove/.test(txt)
+  ) {
+    return { botKey: 'poke', isProving: true };
+  }
+  if (
+    node.type === 'subagent' ||
+    lastTool === 'invoke_subagent' ||
+    /浏览器|截图|设计|预览|巡检|browser|screenshot|mockup|video|openfilm|录制/.test(txt)
+  ) {
+    return { botKey: 'lens', isProving: true };
+  }
+  if (lastTool === 'read_file' || lastTool === 'search_web' || /读取|扫描|搜索|调研|inspect|scan|search|read/.test(txt)) {
+    return { botKey: 'volt', isProving: false };
+  }
+  if (lastTool === 'run_command' || /build|打包|编译|安装|npm|script|构建|命令|refresh/.test(txt)) {
+    return { botKey: 'stack', isProving: false };
+  }
+  if (/ui|css|html|样式|看板|画布|组件|前端|readme|文档|图标/.test(txt)) {
+    return { botKey: 'rivet', isProving: false };
+  }
+  return { botKey: 'brick', isProving: false };
+}
+
+function buildFactoryData(): {
+  cards: FactoryCard[];
+  botStates: Map<BotDef['key'], { working: boolean; task: string; pct: number }>;
+  usingAllSessions: boolean;
+} {
+  const active = snapshot.activeRun;
+  const activeHasContent =
+    active && ((active.nodes && active.nodes.length > 0) || (active.traces && active.traces.length > 0));
+
+  const useAll =
+    factoryScope === 'all' || (factoryScope === 'auto' && !activeHasContent);
+
+  const sourceRuns: FactoryRunItem[] = useAll
+    ? snapshot.factoryRuns && snapshot.factoryRuns.length > 0
+      ? snapshot.factoryRuns
+      : active
+      ? [
+          {
+            id: active.id,
+            conversationId: active.conversationId,
+            title: active.title,
+            conversationTitle: active.conversationTitle || active.title,
+            status: active.status,
+            updatedAt: active.updatedAt,
+            nodes: active.nodes || [],
+            traces: active.traces || [],
+          },
+        ]
+      : []
+    : active
+    ? [
+        {
+          id: active.id,
+          conversationId: active.conversationId,
+          title: active.title,
+          conversationTitle: active.conversationTitle || active.title,
+          status: active.status,
+          updatedAt: active.updatedAt,
+          nodes: active.nodes || [],
+          traces: active.traces || [],
+        },
+      ]
+    : [];
+
+  const rawCards: FactoryCard[] = [];
+  let seq = 100 + Math.min(40, sourceRuns.reduce((acc, r) => acc + Math.max(1, r.nodes.length), 0));
+
+  for (const r of sourceRuns) {
+    const fakeRun: WorkflowRun = {
+      id: r.id,
+      conversationId: r.conversationId,
+      title: r.title,
+      conversationTitle: r.conversationTitle,
+      source: 'workflow',
+      status: (r.status as any) || 'idle',
+      createdAt: r.updatedAt,
+      updatedAt: r.updatedAt,
+      nodes: r.nodes || [],
+      edges: [],
+      traces: r.traces || [],
+    };
+    const { nodes, isAutoTraceGraph } = getEffectiveGraph(fakeRun);
+    const actionsMap = isAutoTraceGraph
+      ? new Map<string, TraceItem[]>()
+      : getNodeActions(fakeRun, nodes);
+    const sTitle = r.conversationTitle || r.title;
+
+    nodes.forEach((n, idx) => {
+      const actions = actionsMap.get(n.id) || [];
+      const latestAct = actions[actions.length - 1];
+      const { botKey, isProving } = inferBotAndPhase(n, actions);
+
+      let col: FactoryCard['column'] = 'queued';
+      if (n.status === 'done' || n.status === 'skipped' || n.status === 'failed') {
+        col = 'shipped';
+      } else if (n.status === 'running') {
+        col = isProving ? 'proving' : 'building';
+      } else {
+        col = 'queued';
+      }
+
+      const dur = formatDuration(n.startedAt, n.finishedAt);
+      const sub =
+        n.error ||
+        (latestAct
+          ? `${getTraceVerbAndKind(latestAct).verb} ${latestAct.label || latestAct.tool}`
+          : n.summary || n.description || '');
+
+      const botMeta = BOT_DEFS.find((b) => b.key === botKey) || BOT_DEFS[0];
+      const pct =
+        col === 'shipped'
+          ? 100
+          : col === 'proving'
+          ? 78
+          : col === 'building'
+          ? Math.min(88, 34 + actions.length * 11)
+          : 0;
+
+      rawCards.push({
+        uid: `${r.id}::${n.id}`,
+        numLabel: `#${Math.max(1, seq--)}`,
+        runId: r.id,
+        nodeId: n.id,
+        sessionTitle: sTitle,
+        title: n.title,
+        subtitle: sub,
+        column: col,
+        botKey,
+        progressPct: pct,
+        barColor: botMeta.color,
+        elapsedText: dur,
+        failed: n.status === 'failed',
+        actions,
+        showMascotOnCard: col === 'building' || col === 'proving',
+        tilted: col === 'building' && (botKey === 'brick' || idx % 2 === 1),
+      });
+    });
+  }
+
+  // Put Chief mascot on the first queued card if any queued card exists
+  const firstQueued = rawCards.find((c) => c.column === 'queued');
+  if (firstQueued) {
+    firstQueued.showMascotOnCard = true;
+    firstQueued.botKey = 'chief';
+  }
+
+  // Compute live status for each of the 8 bots (also checking background running sessions!)
+  const botStates = new Map<BotDef['key'], { working: boolean; task: string; pct: number }>();
+  for (const b of BOT_DEFS) {
+    botStates.set(b.key, { working: false, task: b.role, pct: 0 });
+  }
+  for (const c of rawCards) {
+    if (c.column === 'building' || c.column === 'proving') {
+      botStates.set(c.botKey, {
+        working: true,
+        task: c.subtitle || c.title,
+        pct: c.progressPct,
+      });
+    }
+  }
+  if (firstQueued && rawCards.some((c) => c.column === 'building' || c.column === 'proving')) {
+    botStates.set('chief', {
+      working: true,
+      task: `派活 ${firstQueued.title}`,
+      pct: 45,
+    });
+  }
+
+  // Apply search & bot filter
+  const q = factoryQuery.trim().toLowerCase();
+  const filteredCards = rawCards.filter((c) => {
+    if (filterBotKey && c.botKey !== filterBotKey) return false;
+    if (!q) return true;
+    return (
+      c.title.toLowerCase().includes(q) ||
+      c.subtitle.toLowerCase().includes(q) ||
+      c.sessionTitle.toLowerCase().includes(q) ||
+      c.numLabel.toLowerCase().includes(q)
+    );
+  });
+
+  return { cards: filteredCards, botStates, usingAllSessions: useAll };
+}
+
+function renderFactoryView(): string {
+  const { cards, botStates, usingAllSessions } = buildFactoryData();
+  const isNarrow = window.innerWidth < 680;
+
+  const workingCount = Array.from(botStates.values()).filter((s) => s.working).length;
+
+  const queued = cards.filter((c) => c.column === 'queued');
+  const building = cards.filter((c) => c.column === 'building');
+  const proving = cards.filter((c) => c.column === 'proving');
+  const shipped = cards.filter((c) => c.column === 'shipped');
+
+  const rosterHtml = isNarrow
+    ? `
+      <div class="bots-strip">
+        ${BOT_DEFS.map((b) => {
+          const st = botStates.get(b.key)!;
+          const isFilt = filterBotKey === b.key;
+          return `
+            <button class="bot-pill ${st.working ? 'working' : 'idle'} ${isFilt ? 'filtered' : ''}"
+                    data-bot-filter="${b.key}"
+                    title="${escapeHtml(`${b.name} (${b.role}) · ${st.task}`)}">
+              <img src="${MASCOT_SPRITES[b.key]}" alt="${b.name}" />
+              <span>${b.name}</span>
+              ${st.working ? '<span class="pulse-dot" style="color:#10b981;"></span>' : ''}
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `
+    : `
+      <aside class="bots-roster">
+        <div class="bots-roster-head">
+          <span>BOTS</span>
+          <span class="bots-working-count">工作中 ${workingCount}</span>
+        </div>
+        <div class="bots-list">
+          ${BOT_DEFS.map((b) => {
+            const st = botStates.get(b.key)!;
+            const isFilt = filterBotKey === b.key;
+            return `
+              <div class="bot-row ${st.working ? 'working' : 'idle'} ${isFilt ? 'filtered' : ''}"
+                   data-bot-filter="${b.key}"
+                   title="点击筛选 ${b.name} 负责的任务">
+                <div class="bot-avatar-wrap">
+                  <img class="bot-avatar-img" src="${MASCOT_SPRITES[b.key]}" alt="${b.name}" />
+                  <span class="bot-online-dot"></span>
+                </div>
+                <div class="bot-meta">
+                  <div class="bot-name-line">
+                    <span class="bot-name">${b.name}</span>
+                    <span class="bot-mini-bar">
+                      <span class="bot-mini-fill" style="width:${st.working ? Math.max(35, st.pct) : 0}%;background:${b.color};display:block;"></span>
+                    </span>
+                  </div>
+                  <div class="bot-task-text">${escapeHtml(st.task)}</div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </aside>
+    `;
+
+  const renderCard = (c: FactoryCard) => {
+    const isSel = selectedNodeId === c.nodeId && (!replayRunId || replayRunId === c.runId);
+    const isExp = expandedNodeId === c.uid;
+    const mascotImg = c.showMascotOnCard
+      ? `<img class="card-mascot ${c.column === 'building' || c.column === 'proving' ? 'active-bob' : ''}" src="${
+          MASCOT_SPRITES[c.botKey]
+        }" alt="${c.botKey}" />`
+      : '';
+
+    let footerHtml = '';
+    if (c.column === 'building') {
+      footerHtml = `
+        <div class="f-card-bar">
+          <div class="f-card-bar-fill" style="width:${c.progressPct}%;background:${c.barColor};"></div>
+        </div>
+      `;
+    } else if (c.column === 'proving') {
+      footerHtml = `
+        <div class="prove-pill">
+          <span class="pulse-dot"></span>
+          <span>${escapeHtml(c.elapsedText || '0.4s')}</span>
+        </div>
+      `;
+    } else if (c.column === 'shipped') {
+      footerHtml = `
+        <div class="shipped-row">
+          <span class="proof-tag">${c.failed ? '✕ 执行出错' : `▸ Proof 验证通过${c.elapsedText ? ` · ${c.elapsedText}` : ''}`}</span>
+          ${c.failed ? '' : '<span class="shipped-stamp">SHIPPED</span>'}
+        </div>
+      `;
+    }
+
+    const expActionsHtml =
+      isExp && c.actions.length > 0
+        ? `
+        <div class="f-card-actions">
+          ${c.actions
+            .slice(-6)
+            .map((a) => {
+              const vk = getTraceVerbAndKind(a);
+              const dur = formatDuration(a.startedAt, a.finishedAt);
+              return `
+                <div class="mini-child-row ${a.filePath ? 'clickable' : ''}" data-file-path="${escapeHtml(
+                  a.filePath || ''
+                )}" title="${escapeHtml(a.label || a.tool)}">
+                  <span class="child-verb ${vk.kind}">${escapeHtml(vk.verb)}</span>
+                  <span class="child-label">${escapeHtml(a.label || a.tool)}</span>
+                  <span class="child-dur">${a.status === 'running' ? '◌' : dur}</span>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>`
+        : '';
+
+    return `
+      <div class="f-card ${c.showMascotOnCard ? 'has-mascot' : ''} ${c.tilted ? 'tilted' : ''} ${
+        isSel ? 'selected' : ''
+      } ${c.failed ? 'failed' : ''}"
+           data-fcard-uid="${escapeHtml(c.uid)}"
+           data-fcard-node="${escapeHtml(c.nodeId)}"
+           data-fcard-run="${escapeHtml(c.runId)}">
+        ${mascotImg}
+        <div class="f-card-top">
+          <span>${escapeHtml(c.numLabel)}${c.actions.length > 0 ? ` · ${c.actions.length}项` : ''}</span>
+          ${
+            usingAllSessions
+              ? `<span class="f-card-session" title="${escapeHtml(c.sessionTitle)}">${escapeHtml(c.sessionTitle)}</span>`
+              : ''
+          }
+        </div>
+        <div class="f-card-title">${escapeHtml(c.title)}</div>
+        ${c.subtitle ? `<div class="f-card-sub" title="${escapeHtml(c.subtitle)}">${escapeHtml(c.subtitle)}</div>` : ''}
+        ${footerHtml}
+        ${expActionsHtml}
+      </div>
+    `;
+  };
+
+  const newTaskCardHtml = canSendMessage
+    ? `<div class="new-task-card" id="btn-open-spotlight">+ 派发新任务给小怪兽</div>`
+    : '';
+
+  return `
+    <div class="factory-shell ${isNarrow ? 'narrow' : ''}">
+      ${rosterHtml}
+      <div class="kanban-scroll">
+        <div class="kanban-col">
+          <div class="kanban-col-head">
+            <span class="kanban-col-title">待执行</span>
+            <span class="kanban-col-count">${queued.length}</span>
+          </div>
+          <div class="kanban-cards">
+            ${queued.map(renderCard).join('')}
+            ${newTaskCardHtml}
+          </div>
+        </div>
+
+        <div class="kanban-col">
+          <div class="kanban-col-head">
+            <span class="kanban-col-title">开发中</span>
+            <span class="kanban-col-count blue">${building.length}</span>
+          </div>
+          <div class="kanban-cards">
+            ${
+              building.length === 0
+                ? '<div class="empty-desc" style="padding:18px 8px;text-align:center;font-size:11.5px;">小怪兽待命中</div>'
+                : building.map(renderCard).join('')
+            }
+          </div>
+        </div>
+
+        <div class="kanban-col">
+          <div class="kanban-col-head">
+            <span class="kanban-col-title">验证中</span>
+            <span class="kanban-col-count blue">${proving.length}</span>
+          </div>
+          <div class="kanban-cards">
+            ${
+              proving.length === 0
+                ? '<div class="empty-desc" style="padding:18px 8px;text-align:center;font-size:11.5px;">暂无校验项</div>'
+                : proving.map(renderCard).join('')
+            }
+          </div>
+        </div>
+
+        <div class="kanban-col">
+          <div class="kanban-col-head">
+            <span class="kanban-col-title">已交付</span>
+            <span class="kanban-col-count green">${shipped.length}</span>
+          </div>
+          <div class="kanban-cards">
+            ${
+              shipped.length === 0
+                ? '<div class="empty-desc" style="padding:18px 8px;text-align:center;font-size:11.5px;">尚无已交付步骤</div>'
+                : shipped.map(renderCard).join('')
+            }
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 function render() {
   const root = document.getElementById('app');
   if (!root) return;
 
+  const isFactoryMode = appMode === 'factory';
   const isSkillMode = appMode === 'skills';
   const skillAsRun: WorkflowRun | null =
     isSkillMode && parsedSkillFlow
@@ -767,7 +1235,7 @@ function render() {
         }
       : null;
 
-  const isGlobalWide = window.innerWidth >= 860 && !isSkillMode;
+  const isGlobalWide = window.innerWidth >= 860 && appMode === 'live';
   const isSkillWide = window.innerWidth >= 760 && isSkillMode;
   const run = isSkillMode ? skillAsRun : snapshot.activeRun;
   const { nodes, edges, isAutoTraceGraph } = getEffectiveGraph(run);
@@ -799,7 +1267,9 @@ function render() {
   }
 
   let mainContent = '';
-  if (isSkillMode && !parsedSkillFlow) {
+  if (isFactoryMode) {
+    mainContent = renderFactoryView();
+  } else if (isSkillMode && !parsedSkillFlow) {
     mainContent = `
       <div class="empty-state">
         <div class="sem-icon sem-violet" style="width:44px;height:44px;border-radius:13px;">
@@ -1134,6 +1604,40 @@ function render() {
 
   const displayTitle = run?.conversationTitle || run?.title || 'Workflow Live';
 
+  const effectiveTheme = themeOverride || hostTheme;
+  const shippedToday = snapshot.shippedTodayCount ?? doneCount;
+  const searchSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
+
+  const spotlightHtml = spotlightOpen
+    ? `
+      <div class="spotlight-backdrop" id="spotlight-backdrop">
+        <div class="spotlight-box">
+          <div class="spotlight-head">
+            <img src="${MASCOT_SPRITES.chief}" alt="Chief" />
+            <span>Chief 派活中心 · 要让小怪兽做什么？</span>
+          </div>
+          <input class="spotlight-input" id="spotlight-input" type="text" placeholder="输入新任务指令，按回车直接派发给当前对话..." value="${escapeHtml(
+            spotlightPrompt
+          )}" />
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button class="btn" id="btn-cancel-spotlight">取消</button>
+            <button class="btn primary" id="btn-send-spotlight">▶ 立即派发</button>
+          </div>
+        </div>
+      </div>
+    `
+    : '';
+
+  // Save scroll positions before replacing innerHTML so live polling never jumps scrollbars
+  const prevScrolls: Array<{ sel: string; top: number; left: number }> = [];
+  document.querySelectorAll('.kanban-cards, .bots-list, .kanban-scroll').forEach((el, idx) => {
+    prevScrolls.push({
+      sel: `${el.className.split(' ')[0]}:${idx}`,
+      top: (el as HTMLElement).scrollTop,
+      left: (el as HTMLElement).scrollLeft,
+    });
+  });
+
   root.innerHTML = `
     <div class="app-root">
       ${
@@ -1150,51 +1654,58 @@ function render() {
         <div class="header">
           <div class="header-top">
             <div class="title-cluster">
-              <div class="mode-switch">
-                <button class="mode-btn ${!isSkillMode ? 'active' : ''}" id="mode-live">⚡ 实时执行</button>
-                <button class="mode-btn ${isSkillMode ? 'active' : ''}" id="mode-skills">🧩 Skill 流程</button>
-              </div>
               ${
                 !isSkillMode
                   ? `
-                  <button class="history-trigger ${historyOpen ? 'open' : ''}" id="btn-history-trigger" title="点击查看与切换历史记录">
+                  <button class="history-trigger ${historyOpen ? 'open' : ''}" id="btn-history-trigger" title="点击切换会话或查看历史记录">
                     ${clockSvg}
-                    <span class="history-trigger-text">${escapeHtml(displayTitle)}</span>
+                    <span class="history-trigger-text">${escapeHtml(
+                      isFactoryMode && (factoryScope === 'all' || (!run && (snapshot.factoryRuns?.length || 0) > 0))
+                        ? 'Workflow Factory'
+                        : displayTitle
+                    )}</span>
                     ${!isGlobalWide ? chevronSvg : ''}
-                  </button>
-                  <span class="status-badge ${runStatus}">
-                    ${runStatus === 'running' ? '<span class="pulse-dot"></span>' : ''}
-                    ${STATUS_LABELS[runStatus] || runStatus}
-                  </span>`
+                  </button>`
                   : ''
               }
+              ${
+                isFactoryMode
+                  ? `
+                  <div class="top-search-box">
+                    <span class="top-search-icon">${searchSvg}</span>
+                    <input class="top-search-input" id="factory-search-input" type="text" placeholder="搜索任务或会话..." value="${escapeHtml(
+                      factoryQuery
+                    )}" />
+                  </div>`
+                  : ''
+              }
+              <div class="mode-switch">
+                <button class="mode-btn ${isFactoryMode ? 'active' : ''}" id="mode-factory">🏭 工厂看板</button>
+                <button class="mode-btn ${appMode === 'live' ? 'active' : ''}" id="mode-live">🔀 流程图</button>
+                <button class="mode-btn ${isSkillMode ? 'active' : ''}" id="mode-skills">🧩 Skills</button>
+              </div>
             </div>
-            ${
-              !isSkillMode
-                ? `
-                <div class="header-actions">
+            <div class="header-actions">
+              ${
+                isFactoryMode
+                  ? `<span class="shipped-today-pill">今日交付 <span class="shipped-today-num">${shippedToday}</span></span>`
+                  : ''
+              }
+              ${
+                appMode === 'live'
+                  ? `
                   <div class="seg-control">
                     <button class="seg-btn ${viewMode === 'graph' ? 'active' : ''}" id="tab-graph">画布</button>
                     <button class="seg-btn ${viewMode === 'mini' ? 'active' : ''}" id="tab-mini">精简</button>
                     <button class="seg-btn ${viewMode === 'trace' ? 'active' : ''}" id="tab-trace">日志${
                       run?.traces?.length ? `<span class="seg-count">${run.traces.length}</span>` : ''
                     }</button>
-                  </div>
-                  <div class="more-wrap">
-                    <button class="circle-btn" id="btn-more-menu" title="更多操作">⋯</button>
-                    ${
-                      moreMenuOpen
-                        ? `
-                        <div class="more-menu">
-                          ${run ? '<button class="menu-item" id="menu-del-current">删除当前记录</button>' : ''}
-                          <button class="menu-item danger" id="menu-clear-all">清空全部历史</button>
-                        </div>`
-                        : ''
-                    }
-                  </div>
-                </div>`
-                : `
-                <div class="header-actions">
+                  </div>`
+                  : ''
+              }
+              ${
+                isSkillMode
+                  ? `
                   ${
                     parsedSkillFlow
                       ? `<button class="btn" id="btn-skill-open-file" title="在侧边栏打开 SKILL.md">📄 源码</button>`
@@ -1204,12 +1715,41 @@ function render() {
                     parsedSkillFlow && canSendMessage
                       ? `<button class="btn primary" id="btn-skill-run-now" title="让 Agent 按这个 Skill 开始执行">▶ 执行</button>`
                       : ''
-                  }
-                </div>`
-            }
+                  }`
+                  : ''
+              }
+              <div class="theme-toggle-pill" title="切换亮色 / 暗色外观">
+                <button class="theme-btn ${effectiveTheme === 'light' ? 'active' : ''}" id="btn-theme-light">☀</button>
+                <button class="theme-btn ${effectiveTheme === 'dark' ? 'active' : ''}" id="btn-theme-dark">☾</button>
+              </div>
+              ${
+                !isSkillMode
+                  ? `
+                  <div class="more-wrap">
+                    <button class="circle-btn" id="btn-more-menu" title="更多操作">⋯</button>
+                    ${
+                      moreMenuOpen
+                        ? `
+                        <div class="more-menu">
+                          ${
+                            isFactoryMode
+                              ? `<button class="menu-item" id="menu-scope-toggle">${
+                                  factoryScope === 'all' ? '🎯 仅看当前会话' : '🌐 汇总全部活跃会话'
+                                }</button>`
+                              : ''
+                          }
+                          ${run ? '<button class="menu-item" id="menu-del-current">删除当前记录</button>' : ''}
+                          <button class="menu-item danger" id="menu-clear-all">清空全部历史</button>
+                        </div>`
+                        : ''
+                    }
+                  </div>`
+                  : ''
+              }
+            </div>
           </div>
           ${
-            !isSkillMode && run && totalCount > 0
+            appMode === 'live' && run && totalCount > 0
               ? `
               <div class="sub-bar">
                 <div class="progress-track">
@@ -1275,18 +1815,40 @@ function render() {
         }
         <div class="workspace" id="workspace">
           ${mainContent}
-          ${!isSkillMode ? renderSessionOrb(run?.id ?? null) : ''}
+          ${appMode === 'live' ? renderSessionOrb(run?.id ?? null) : ''}
           ${inspectorHtml}
+          ${spotlightHtml}
         </div>
       </div>
     </div>
   `;
 
-  requestAnimationFrame(() => positionOrb());
+  // Restore scroll positions cleanly
+  document.querySelectorAll('.kanban-cards, .bots-list, .kanban-scroll').forEach((el, idx) => {
+    const key = `${el.className.split(' ')[0]}:${idx}`;
+    const saved = prevScrolls.find((s) => s.sel === key);
+    if (saved) {
+      (el as HTMLElement).scrollTop = saved.top;
+      (el as HTMLElement).scrollLeft = saved.left;
+    }
+  });
+
+  if (appMode === 'live') {
+    requestAnimationFrame(() => positionOrb());
+  }
   bindEvents(nodes);
 }
 
 function bindEvents(nodes: WorkflowNode[]) {
+  document.getElementById('mode-factory')?.addEventListener('click', () => {
+    appMode = 'factory';
+    skillPickerOpen = false;
+    historyOpen = false;
+    moreMenuOpen = false;
+    selectedNodeId = null;
+    expandedNodeId = null;
+    render();
+  });
   document.getElementById('mode-live')?.addEventListener('click', () => {
     appMode = 'live';
     skillPickerOpen = false;
@@ -1305,6 +1867,111 @@ function bindEvents(nodes: WorkflowNode[]) {
       loadInstalledSkills();
     }
   });
+
+  // Theme override toggle
+  document.getElementById('btn-theme-light')?.addEventListener('click', () => {
+    themeOverride = 'light';
+    applyDocumentTheme('light');
+    render();
+  });
+  document.getElementById('btn-theme-dark')?.addEventListener('click', () => {
+    themeOverride = 'dark';
+    applyDocumentTheme('dark');
+    render();
+  });
+
+  document.getElementById('menu-scope-toggle')?.addEventListener('click', () => {
+    moreMenuOpen = false;
+    factoryScope = factoryScope === 'all' ? 'current' : 'all';
+    render();
+  });
+
+  // Factory search input
+  const facSearch = document.getElementById('factory-search-input') as HTMLInputElement | null;
+  if (facSearch) {
+    facSearch.addEventListener('input', (e) => {
+      factoryQuery = (e.target as HTMLInputElement).value;
+      const pos = (e.target as HTMLInputElement).selectionStart;
+      render();
+      const next = document.getElementById('factory-search-input') as HTMLInputElement | null;
+      if (next) {
+        next.focus();
+        if (pos !== null) next.setSelectionRange(pos, pos);
+      }
+    });
+  }
+
+  // Bot filter clicks
+  document.querySelectorAll('[data-bot-filter]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const key = (el as HTMLElement).dataset.botFilter || null;
+      filterBotKey = filterBotKey === key ? null : key;
+      render();
+    });
+  });
+
+  // Factory card clicks (toggle inline child actions + bottom inspector)
+  document.querySelectorAll('.f-card').forEach((el) => {
+    el.addEventListener('click', (ev) => {
+      if ((ev.target as HTMLElement).closest('.mini-child-row.clickable')) return;
+      const uid = (el as HTMLElement).dataset.fcardUid || null;
+      const nid = (el as HTMLElement).dataset.fcardNode || null;
+      const rid = (el as HTMLElement).dataset.fcardRun || null;
+      expandedNodeId = expandedNodeId === uid ? null : uid;
+      selectedNodeId = selectedNodeId === nid ? null : nid;
+      if (rid && snapshot.activeRun?.id !== rid) {
+        replayRunId = rid;
+        pollState();
+      } else {
+        render();
+      }
+    });
+  });
+
+  // Spotlight "+ New Task" modal
+  document.getElementById('btn-open-spotlight')?.addEventListener('click', () => {
+    spotlightOpen = true;
+    render();
+    (document.getElementById('spotlight-input') as HTMLInputElement | null)?.focus();
+  });
+  document.getElementById('btn-cancel-spotlight')?.addEventListener('click', () => {
+    spotlightOpen = false;
+    render();
+  });
+  document.getElementById('spotlight-backdrop')?.addEventListener('click', (e) => {
+    if (e.target === e.currentTarget) {
+      spotlightOpen = false;
+      render();
+    }
+  });
+  const submitSpotlight = async () => {
+    const val = spotlightPrompt.trim();
+    if (!val || !canSendMessage) return;
+    spotlightPrompt = '';
+    spotlightOpen = false;
+    factoryScope = 'current';
+    render();
+    await app.sendMessage({
+      role: 'user',
+      content: [{ type: 'text', text: val }],
+    });
+  };
+  const spotInput = document.getElementById('spotlight-input') as HTMLInputElement | null;
+  if (spotInput) {
+    spotInput.addEventListener('input', (e) => {
+      spotlightPrompt = (e.target as HTMLInputElement).value;
+    });
+    spotInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitSpotlight();
+      } else if (e.key === 'Escape') {
+        spotlightOpen = false;
+        render();
+      }
+    });
+  }
+  document.getElementById('btn-send-spotlight')?.addEventListener('click', submitSpotlight);
   document.getElementById('tab-graph')?.addEventListener('click', () => {
     viewMode = 'graph';
     userPickedView = true;
@@ -1806,6 +2473,8 @@ function applySnapshot(data: any, bindFromTool = false) {
     activeRun: data.activeRun ?? null,
     boundConversationId: data.boundConversationId ?? null,
     lastUserConversationId: data.lastUserConversationId ?? null,
+    shippedTodayCount: data.shippedTodayCount ?? 0,
+    factoryRuns: Array.isArray(data.factoryRuns) ? data.factoryRuns : [],
     runs: Array.isArray(data.runs) ? data.runs : [],
     serverTime: data.serverTime,
   };
@@ -1818,8 +2487,17 @@ function applySnapshot(data: any, bindFromTool = false) {
   if (!userPickedView) {
     viewMode = window.innerWidth < 390 ? 'mini' : 'graph';
   }
-  // Never re-render (which resets scroll positions) while browsing Skills or an open popover!
-  if (!bindFromTool && (appMode === 'skills' || skillPickerOpen || historyOpen || moreMenuOpen)) {
+  // Never re-render (which resets scroll/focus) while browsing Skills, typing in search/spotlight, or an open popover!
+  const activeTag = document.activeElement?.id || '';
+  if (
+    !bindFromTool &&
+    (appMode === 'skills' ||
+      skillPickerOpen ||
+      historyOpen ||
+      moreMenuOpen ||
+      spotlightOpen ||
+      activeTag === 'factory-search-input')
+  ) {
     return;
   }
   render();
@@ -1869,7 +2547,10 @@ app.ontoolresult = (result) => {
 };
 
 app.onhostcontextchanged = (ctx) => {
-  if (ctx.theme) applyDocumentTheme(ctx.theme);
+  if (ctx.theme) {
+    hostTheme = ctx.theme === 'dark' ? 'dark' : 'light';
+    if (!themeOverride) applyDocumentTheme(ctx.theme);
+  }
   if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
 };
 
@@ -1888,7 +2569,10 @@ async function init() {
   try {
     await app.connect();
     const ctx = app.getHostContext();
-    if (ctx?.theme) applyDocumentTheme(ctx.theme);
+    if (ctx?.theme) {
+      hostTheme = ctx.theme === 'dark' ? 'dark' : 'light';
+      applyDocumentTheme(ctx.theme);
+    }
     if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
 
     const caps = app.getHostCapabilities();

@@ -69,6 +69,40 @@ function getSnapshot({ runId, conversationId, preferUserFocused = false } = {}) 
   const activeRun = runs.find((r) => r.id === selectedId) || null;
   const boundConvId = activeRun?.conversationId || conversationId || state.lastUserConversationId || null;
 
+  // Compute "Shipped Today" count & cross-session factory items for the v3 Factory Board
+  const nowDate = new Date();
+  const isSameDay = (ts) => {
+    if (!ts) return false;
+    const d = new Date(ts);
+    return (
+      d.getFullYear() === nowDate.getFullYear() &&
+      d.getMonth() === nowDate.getMonth() &&
+      d.getDate() === nowDate.getDate()
+    );
+  };
+
+  let shippedTodayCount = 0;
+  const factoryRuns = [];
+  for (const r of runs) {
+    if (isSameDay(r.updatedAt)) {
+      const doneNodes = (r.nodes || []).filter((n) => n.status === 'done').length;
+      if (doneNodes > 0) shippedTodayCount += doneNodes;
+      else if (r.status === 'done' && (r.traces || []).length > 0) shippedTodayCount += 1;
+    }
+    if (factoryRuns.length < 10 && ((r.nodes || []).length > 0 || (r.traces || []).length > 0)) {
+      factoryRuns.push({
+        id: r.id,
+        conversationId: r.conversationId || null,
+        title: r.title,
+        conversationTitle: resolveConvTitle(r),
+        status: r.status,
+        updatedAt: r.updatedAt,
+        nodes: (r.nodes || []).slice(0, 12),
+        traces: (r.traces || []).slice(-12),
+      });
+    }
+  }
+
   return {
     activeRunId: selectedId,
     activeRun: activeRun
@@ -79,6 +113,8 @@ function getSnapshot({ runId, conversationId, preferUserFocused = false } = {}) 
       : null,
     boundConversationId: boundConvId,
     lastUserConversationId: state.lastUserConversationId || null,
+    shippedTodayCount,
+    factoryRuns,
     runs: runs.map((r) => {
       const runningNode = (r.nodes || []).find((n) => n.status === 'running');
       const runningTrace = (r.traces || []).find((t) => t.status === 'running');

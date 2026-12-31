@@ -33,10 +33,10 @@ https://github.com/user-attachments/assets/611a69ff-d04a-4122-86b8-0dcde0ba0845
 
 ## Screenshots
 
-| Canvas Mode · History Popover & Mini View | Live Nodes & Expandable Child Action Branch |
+| v3 Plush Mascot Factory Board (`🏭 Factory`) | Live DAG Canvas & Child Action Branches (`🔀 Graph`) |
 | :---: | :---: |
-| <img src="assets/showcase/overview.jpg" alt="Workflow Live canvas mode with semantic colorful icon nodes and history popover" width="100%" /> | <img src="assets/showcase/live-branch.png" alt="Running workflow node with expandable right-side child action branch" width="100%" /> |
-| Dify / Coze inspired semantic icon cards, gradient progress bar, frosted floating dock, and searchable history popover. | Every step automatically collects its underlying tool actions into an expandable right-side branch; click any file card to open it in the side pane. |
+| <img src="assets/showcase/factory-v3.jpg" alt="Workflow Factory v3 light-mode Kanban board with 8 3D needle-felt plush mascots perched on active task cards" width="100%" /> | <img src="assets/showcase/live-branch.png" alt="Running workflow node with expandable right-side child action branch" width="100%" /> |
+| 8 distinct 3D needle-felt plush mascots (`Chief`, `Rivet`, `Brick`, `Stack`, `Volt`, `Lens`, `Poke`, `Dock`) work live across a 4-column Kanban board with `[SHIPPED]` stamps. | Every step automatically collects its underlying tool actions into an expandable right-side branch; click any file card to open it in the side pane. |
 
 ---
 
@@ -54,7 +54,8 @@ When an AI agent runs a complex Skill or multi-step coding workflow, linear chat
 
 ## Key Features
 
-- **Dual Primary Modes (`⚡ Live Runs | 🧩 Skill Flows`)**: Switch cleanly at the top between watching live agent execution and browsing static execution graphs of every locally installed Skill.
+- **3D Plush Mascot Factory Board (`🏭 Factory` — Default v3 View)**: A bright, tactile 4-column Kanban workspace (`Queued` → `Building` → `Proving` → `Shipped`) staffed by **8 custom 3D needle-felt plush mascots** (`Chief`, `Rivet`, `Brick`, `Stack`, `Volt`, `Lens`, `Poke`, `Dock`) embedded as transparent WebP sprites directly inside the single-file bundle. Active mascots bounce and perch right on the cards they are working on, while completed steps earn a vintage tilted `[SHIPPED]` stamp, live `Shipped Today` counter, Spotlight task dispatcher, and light/dark toggle.
+- **Triple Top-Level Modes (`🏭 Factory | 🔀 Flowchart | 🧩 Skills`)**: Switch cleanly at the top between the Plush Factory Kanban board, the interactive DAG workflow graph, and zero-token static execution graphs of every locally installed Skill.
 - **Zero-Token Skill Flow Viewer**: Automatically scans installed `SKILL.md` files (user, agent, plugin, and built-in skills) and parses them locally into interactive DAG flowcharts with expandable sub-items—preview how any Skill works **without running it or spending a single token**. Wide panes automatically switch to a dual-pane directory + graph layout, with one-click jump to `SKILL.md` or run.
 - **Colorful Semantic DAG Canvas**: Nodes automatically pick gradient semantic icons (files, code/UI, AI/subagents, shell/deploy, decisions) with automatic topological layout for sequential steps and parallel branches.
 - **Expandable Child Action Branches**: Lifecycle hooks bind every tool call (`read_file`, `edit_file`, `write_file`, `run_command`, `search_web`, `invoke_subagent`, MCP calls) to the active workflow node and extend them as a crisp branch to the right of the node. Clicking a file action opens the source file directly in Antigravity's side pane.
