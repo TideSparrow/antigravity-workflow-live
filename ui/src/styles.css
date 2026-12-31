@@ -2667,6 +2667,17 @@ html, body {
   right: 26px;
 }
 
+.plush-bubble.below {
+  bottom: auto;
+  top: calc(100% + 4px);
+}
+.plush-bubble.below::after {
+  top: auto;
+  bottom: 100%;
+  border-top-color: transparent;
+  border-bottom-color: var(--bg-surface, #ffffff);
+}
+
 /* Role-specific working choreographies */
 .plush-actor.settled .plush-actor-inner.choreo-chief {
   animation: choreoHover 2.2s ease-in-out infinite;

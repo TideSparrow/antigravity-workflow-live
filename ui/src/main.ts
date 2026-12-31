@@ -4177,24 +4177,23 @@ function stepActorPhysics() {
       continue;
     }
 
-    // Critically damped spring step with snappy drag responsiveness
-    const stiffness = isDragged ? 0.36 : 0.16;
-    const damping = isDragged ? 0.62 : 0.72;
-    const ax = (st.targetX - st.x) * stiffness;
-    const ay = (st.targetY - st.y) * stiffness;
-    st.vx = (st.vx + ax) * damping;
-    st.vy = (st.vy + ay) * damping;
-    st.x += st.vx;
-    st.y += st.vy;
+    // Critically damped lerp (zero wild horizontal overshoot!) + snappy drag follow
+    const prevX = st.x;
+    const prevY = st.y;
+    const follow = isDragged ? 0.48 : 0.22;
+    st.x += (st.targetX - st.x) * follow;
+    st.y += (st.targetY - st.y) * follow;
+    st.vx = st.x - prevX;
+    st.vy = st.y - prevY;
 
     const remDist = Math.hypot(st.targetX - st.x, st.targetY - st.y);
     const speed = Math.hypot(st.vx, st.vy);
 
     // Parabolic upward arc when leaping across columns / from BOTS roster
     let arcY = 0;
-    if (!isDragged && st.leapDist > 60 && remDist > 4) {
+    if (!isDragged && st.leapDist > 60 && remDist > 3) {
       const prog = Math.min(1, Math.max(0, 1 - remDist / st.leapDist));
-      arcY = -Math.sin(prog * Math.PI) * Math.min(54, st.leapDist * 0.22);
+      arcY = -Math.sin(prog * Math.PI) * Math.min(48, st.leapDist * 0.18);
     }
 
     // Subtle cursor gaze lean + velocity tilt
@@ -4203,10 +4202,14 @@ function stepActorPhysics() {
       !isDragged && mouseDist < 150
         ? Math.max(-6, Math.min(6, (pointerClientX - st.x) * 0.045))
         : 0;
-    const velTilt = Math.max(-24, Math.min(24, st.vx * (isDragged ? 1.35 : 0.85)));
-    const settled = !isDragged && remDist < 2.2 && speed < 0.35;
+    const velTilt = Math.max(-22, Math.min(22, st.vx * (isDragged ? 1.2 : 0.55)));
+    const wasSettled = st.el.classList.contains('settled');
+    const settled = !isDragged && remDist < 1.8 && speed < 0.8;
 
     if (settled) {
+      if (!wasSettled && st.leapDist > 80 && st.onBoard) {
+        triggerJellySquish(st);
+      }
       st.x = st.targetX;
       st.y = st.targetY;
       st.vx = 0;
@@ -4223,6 +4226,7 @@ function stepActorPhysics() {
 
     st.bubbleEl.classList.toggle('align-left', st.x < 125);
     st.bubbleEl.classList.toggle('align-right', st.x > window.innerWidth - 125);
+    st.bubbleEl.classList.toggle('below', st.y + arcY < 118);
 
     st.el.classList.toggle('settled', settled && st.onBoard);
     st.el.classList.toggle('happy', now < st.happyUntil);
